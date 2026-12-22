@@ -59,8 +59,9 @@ export function fakeBackend(quirks = {}) {
         const g = draft.guid;
         const helperGuid = v(g, 'Calendar.CalendarEvent_AddressSearchHelper_Start');
         const address = state.addresses.find((a) => a.guid === v(helperGuid, 'Address.AddressSearchHelper_Address_Selected'));
+        const time = (which) => `${v(g, `${which}Hour`) ?? '00'}:${v(g, `${which}Minute`) ?? '00'}`;
         let n = 0;
-        for (let ms = v(g, 'StartDate'); ms <= v(g, 'UntilDate'); ms += DAY) { addOccurrence(draft.type, address.Tag, ms, `${v(g, 'StartHour') ?? '00'}:${v(g, 'StartMinute') ?? '00'}`); n += 1; }
+        for (let ms = v(g, 'StartDate'); ms <= v(g, 'UntilDate'); ms += DAY) { addOccurrence(draft.type, address.Tag, ms, time('Start'), time('End')); n += 1; }
         return { status: 200, json: { objects: [{ objectType: 'EventEngine.EventValidationResult', guid: '800', attributes: {} }], changes: { 800: { IsValid: { value: true }, OccurrenceCount: { value: String(n) } } } } };
       }
       case OPS.deleteEntry: {

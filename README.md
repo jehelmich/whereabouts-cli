@@ -41,6 +41,54 @@ Unofficial; not affiliated with or endorsed by WADA or any anti-doping organisat
 - **Maintenance is best effort.** I update it as I notice changes through my own use.
   I cannot guarantee it stays up to date or keeps working.
 
+## Your login stays on your machine
+
+- **You log in yourself, in a browser window on your own computer.** The window shows
+  WADA's own login page. The tool does not type, read or store your password or your
+  authenticator code. It has no way to log in for you.
+- **Only the session cookie is kept**, the same thing your browser keeps after you log
+  in. It goes into your operating system's credential store, encrypted and tied to your
+  user account. `whereabouts logout` removes it.
+- **It talks to WADA only**, over HTTPS: the Athlete Center server your browser uses,
+  whose address is fixed in the code, and WADA's login page in the login window. Nothing is sent to the
+  author, to a cloud service or to anyone else, and there is no telemetry.
+- **Your whereabouts are not stored by the tool.** They are read from WADA, printed, and
+  gone, unless you ask for a file with `--out` or `export`; those files are readable by
+  your user only.
+- **It cannot submit a quarter.** There is no such command. A person reviews and submits
+  on the website.
+- **It is small enough to check.** A few source files, one dependency (the browser for
+  the login window), and the code is all here to read.
+
+If an LLM agent drives the tool, the agent sees what the tool prints: your addresses and
+entries. It never sees your password, your authenticator code or the session cookie.
+
+## How it works
+
+The pictures below are the tool's real output, run against an invented account
+(`docs/make-screenshots.mjs` regenerates them). Each command prints one JSON document.
+
+**1. Check a plan.** Without `--yes`, nothing is changed; you see what would happen.
+
+![Checking a plan: three steps reported ready, nothing applied](docs/1-check.png)
+
+**2. Carry it out.** With `--yes`, each step is done in order and reports how many days
+it created. `"submitted": false` is a reminder that submitting stays with you.
+
+![Applying the plan: three steps done](docs/2-apply.png)
+
+**3. Confirm.** A snapshot reads the quarter back from the service: addresses, entries,
+and any days still flagged as incomplete.
+
+![Snapshot showing the three new entries and no issues](docs/3-confirm.png)
+
+**4. Mistakes are refused before anything is written.** A misspelt address tag or a
+delete that does not match exactly one entry blocks the whole plan.
+
+![A plan refused: unknown address tag and a delete that matches nothing](docs/4-refused.png)
+
+Against the real service each step takes one to three seconds.
+
 ## Contract
 
 Read this section if you are an agent using the tool.
