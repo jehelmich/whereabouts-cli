@@ -43,8 +43,9 @@ Unofficial; not affiliated with or endorsed by WADA or any anti-doping organisat
 
 You do not need to be technical.
 
-1. **Install it.** Ask your AI agent (Claude Code or similar) to "install whereabouts-cli
-   from github.com/jehelmich/whereabouts-cli". Or do it yourself: see [Install](#install).
+1. **Install it.** Ask your AI agent (Claude Code or similar) to "install the npm package
+   whereabouts-cli", or run `npm install -g whereabouts-cli` yourself. It needs
+   [Node.js](https://nodejs.org); see [Install](#install).
 2. **Point your agent at this page.** Say: "Read the whereabouts-cli README and help me
    with my whereabouts." It will take it from there.
 3. **Log in when asked.** A browser window opens with WADA's own login page. You type
@@ -286,21 +287,17 @@ Reads may still work; `apply --yes` is refused until the tool is updated.
 
 ## Install
 
-Needs Node.js 20 or newer. On macOS and Linux, from this folder:
+Needs [Node.js](https://nodejs.org) 20 or newer.
 
 ```bash
-./install.sh
+npm install -g whereabouts-cli
 ```
 
-On Windows, or to do it by hand:
+On Linux, the login session is kept in your keyring, which needs `secret-tool`
+(Debian/Ubuntu: `sudo apt install libsecret-tools`; Fedora: `sudo dnf install libsecret`).
 
-```bash
-npm install
-```
-
-```bash
-npm link
-```
+To run it from the source instead, clone the repository and run `./install.sh` (macOS,
+Linux) or `npm install` followed by `npm link` (Windows).
 
 Then log in:
 
