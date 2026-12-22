@@ -3,6 +3,5 @@ node_modules/
 *.log
 .DS_Store
 
-# Private data the tool can write: calendar exports and saved snapshots
-*.ics
+# Private data the tool can write: saved snapshots
 snapshot*.json

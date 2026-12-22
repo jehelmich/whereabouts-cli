@@ -7,7 +7,6 @@ import * as keychain from './keychain.js';
 import { connect, SessionExpired } from './transport.js';
 import { toDays, toEntries, toIssues, PLAN_SCHEMA } from './model.js';
 import { runPlan } from './apply.js';
-import { toICS } from './ics.js';
 
 const HELP = `whereabouts: read and change WADA Athlete Center whereabouts. Output is always JSON.
 
@@ -21,7 +20,6 @@ const HELP = `whereabouts: read and change WADA Athlete Center whereabouts. Outp
   whereabouts apply PLAN --yes         check, then carry it out
                                        PLAN is the JSON itself (one step or a list), a file, or "-" for stdin
   whereabouts schema                   JSON Schema of a plan
-  whereabouts export -o FILE.ics [--date D] [--force]
 
 It cannot submit a quarter. Dates are YYYY-MM-DD.
 Exit codes: 0 ok, 1 failed, 2 plan or arguments rejected, 3 not logged in.`;
@@ -52,7 +50,7 @@ async function snapshot(client, date, withDays) {
     entries: toEntries(quarter),
     issues: toIssues(quarter),
   };
-  if (withDays) doc.days = toDays(quarter).map(({ startUtc, minutes, ...d }) => d);
+  if (withDays) doc.days = toDays(quarter);
   return doc;
 }
 
@@ -68,7 +66,7 @@ async function apply(planText, execute) {
 async function main() {
   const { values: o, positionals: [cmd, file] } = parseArgs({
     allowPositionals: true,
-    options: { yes: { type: 'boolean' }, days: { type: 'boolean' }, force: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, date: { type: 'string' }, out: { type: 'string' }, output: { type: 'string', short: 'o' } },
+    options: { yes: { type: 'boolean' }, days: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, date: { type: 'string' }, out: { type: 'string' } },
   });
   if (o.help || !cmd || cmd === 'help') { console.log(HELP); return EXIT.ok; }
   switch (cmd) {
@@ -100,13 +98,6 @@ async function main() {
     case 'schema':
       emit(PLAN_SCHEMA);
       return EXIT.ok;
-    case 'export': {
-      if (!o.output) return fail('usage', 'export needs -o FILE.ics');
-      const days = toDays(await (await open()).client.quarter(o.date));
-      fs.writeFileSync(o.output, toICS(days, new Date()), { mode: 0o600, flag: o.force ? 'w' : 'wx' }); // owner-only; no silent overwrite
-      emit({ ok: true, file: o.output, events: days.length });
-      return EXIT.ok;
-    }
     default:
       return fail('usage', `Unknown command "${cmd}". Run: whereabouts help`);
   }
