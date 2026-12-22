@@ -84,8 +84,19 @@ every day is flagged as incomplete.
 
 ![Athlete Center calendar for September, every day flagged incomplete](docs/site-1-before.jpg)
 
-One command with [docs/example-plan.json](docs/example-plan.json) adds an overnight
-address, a 60-minute time slot and a training location for 6 to 12 September:
+This plan, three lines, adds an overnight address, a 60-minute time slot and a training
+location for 6 to 12 September:
+
+```json
+[
+  { "action": "add", "type": "overnight", "address": "Example Home", "from": "2027-09-06", "until": "2027-09-12", "start": "23:00", "end": "05:00" },
+  { "action": "add", "type": "timeslot", "address": "Example Home", "from": "2027-09-06", "until": "2027-09-12", "start": "07:00", "end": "08:00" },
+  { "action": "add", "type": "training", "address": "Example Club", "from": "2027-09-06", "until": "2027-09-12" }
+]
+```
+
+One command carries it out (the plan is also in
+[docs/example-plan.json](docs/example-plan.json)):
 
 ```bash
 whereabouts apply docs/example-plan.json --yes
