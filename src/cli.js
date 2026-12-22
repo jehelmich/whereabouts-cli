@@ -11,7 +11,7 @@ import { toICS } from './ics.js';
 
 const HELP = `whereabouts: read and change WADA Athlete Center whereabouts. Output is always JSON.
 
-  whereabouts login                    opens a window; a person logs in; the session goes to the Keychain
+  whereabouts login                    opens a window; a person logs in; the session goes to the system credential store
   whereabouts status                   is the session valid, and are writes allowed
   whereabouts logout                   remove the saved session
 

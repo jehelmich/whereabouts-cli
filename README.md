@@ -216,7 +216,15 @@ whereabouts status
 `writesAllowed: false` means Athlete Center has changed since this tool was written.
 Reads may still work; `apply --yes` is refused until the tool is updated.
 
-## Install (macOS)
+## Install
+
+Needs Node.js 20 or newer. On macOS and Linux, from this folder:
+
+```bash
+./install.sh
+```
+
+On Windows, or to do it by hand:
 
 ```bash
 npm install
@@ -230,21 +238,34 @@ npx playwright install chromium
 npm link
 ```
 
+Then log in:
+
 ```bash
 whereabouts login
 ```
 
 A window opens and the person logs in with password and authenticator code. The tool
-types nothing; it copies the resulting session cookie into the macOS Keychain and closes
-the window. How long a session lasts is not yet known; when it ends, commands exit with
-code `3`.
+types nothing; it copies the resulting session cookie into the system's credential store
+and closes the window. How long a session lasts is not yet known; when it ends, commands
+exit with code `3`.
+
+The session cookie is the only thing stored, encrypted and tied to your user account:
+
+| System | Where |
+|---|---|
+| macOS | login Keychain |
+| Linux | Secret Service keyring (GNOME Keyring, KWallet) through `secret-tool`; needs a running, unlocked keyring |
+| Windows | a file under `%LOCALAPPDATA%\whereabouts-cli`, encrypted with the Windows Data Protection API |
+
+There is no plain-file fallback: without a credential store, login fails and says why.
+Day-to-day use is on macOS; Linux and Windows are covered by the automated tests only.
 
 ## Safeguards
 
 - No code path submits a quarter.
 - No password or authenticator code is read or stored.
 - The session cookie is sent to one fixed host over HTTPS and nowhere else.
-- The Keychain encrypts the session cookie at rest, but any program running as the same
+- The credential store encrypts the session cookie at rest, but any program running as the same
   macOS user can ask for it, as with a file only that user can read.
 - Before writing, the tool compares the service's description of its own data and
   operations with what it was written against, and refuses to write on a difference.
@@ -265,7 +286,7 @@ event per day, no coordinates, readable by the owner only).
 | `src/model.js` | Pure functions: entries, plan schema, plan checks |
 | `src/client.js` | The service operations and the structure check; notes on what was observed |
 | `src/transport.js` | HTTPS to the fixed host; cookies; ended-session detection |
-| `src/keychain.js` | Session storage in the macOS Keychain |
+| `src/keychain.js` | Session storage in the system credential store (macOS, Linux, Windows) |
 | `src/login.js` | The login window (temporary profile, discarded on close) |
 | `src/ics.js` | Calendar export |
 

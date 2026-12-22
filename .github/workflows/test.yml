@@ -2,11 +2,25 @@ name: test
 on: [push, pull_request]
 jobs:
   test:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      INSTALL_TEST: 1               # pack, install and run the installed command
+      REQUIRE_CREDENTIAL_STORE: 1   # fail, rather than skip, if the session cannot be stored
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm ci
-      - run: npm test
+      - if: runner.os != 'Linux'
+        run: npm test
+      # Linux needs a keyring to be running and unlocked, as it is in a desktop session.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsecret-tools gnome-keyring dbus-x11
+          dbus-run-session -- sh -c 'echo ci | gnome-keyring-daemon --unlock --components=secrets && npm test'
