@@ -15,8 +15,7 @@ if [ "$(uname -s)" = Linux ] && ! command -v secret-tool >/dev/null 2>&1; then
 fi
 
 npm install
-npx playwright install chromium   # the browser used for the login window only
 npm link                          # may need sudo, depending on how Node.js was installed
 
 echo
-echo "Installed. Next: whereabouts login"
+echo "Installed. Next: whereabouts login   (the first login downloads the browser for the login window)"
