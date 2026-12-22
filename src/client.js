@@ -38,14 +38,15 @@ export const OPS = {
   streetChosen: '+pFHxVKyj1KhsmNcM3+MWQ', // params also {AddressSearchItem} -> AddressLine1, PostalCode, coordinates
   streetAsTyped: '6E2EnTZcRliM9JZnvByvkQ', // keeps SearchAddressTerm as AddressLine1 (the site's "keep what you typed")
   reviewAddress: 'AWx6XPD5UF67OT57br5Uiw', // -> IsConfirmationDisplayed, FormattedAddress
-  saveAddress: 'UmBs958VvF2U/9yEBrTb1g', // -> Address.Address
+  saveAddress: 'UmBs958VvF2U/9yEBrTb1g',
+  editAddress: 'fD5fpGq/E1q2a17SdvDMDg', // opens the same form, filled from an existing address
+  deleteAddress: 'apfTlnT/gVi3oIEP6vF43g', // -> Address.Address
 };
 
-/**
- * Entry types (backend names) whose add is verified end to end. All use one address for start and end.
- * A Transit add, which has two addresses, saved the end address as the start too, so it is refused.
- */
-export const VERIFIED_ADD = new Set(['Training', 'Overnight', 'Timeslot', 'Competition']);
+/** Entry types (backend names) whose add is verified end to end. */
+export const VERIFIED_ADD = new Set(['Training', 'Overnight', 'Timeslot', 'Competition', 'Transit']);
+/** Values the travel form offers for the means of transport. */
+export const TRANSPORT = ['Plane', 'Train', 'Boat', 'Other'];
 
 const DAY_MS = 86400000;
 
@@ -55,7 +56,7 @@ const DAY_MS = 86400000;
  */
 export const REQUIRED_ATTRIBUTES = {
   'Calendar.CalendarEvent': ['EventType', 'StartDate', 'EndDate', 'UntilDate', 'SelectionMode', 'IsTimeSpecified', 'StartHour', 'StartMinute', 'EndHour', 'EndMinute',
-    'TimezoneStart', 'TimezoneEnd', 'ExtraInformation', 'Calendar.CalendarEvent_TimeZone_Start', 'Calendar.CalendarEvent_TimeZone_End',
+    'TimezoneStart', 'TimezoneEnd', 'ExtraInformation', 'TravelType', 'ReservationNumber', 'Calendar.CalendarEvent_TimeZone_Start', 'Calendar.CalendarEvent_TimeZone_End',
     'Calendar.CalendarEvent_AddressSearchHelper_Start', 'Calendar.CalendarEvent_AddressSearchHelper_End'],
   'Calendar.CalendarDisplayEvent': ['EventUID', 'EventType', 'Description', 'FilterStartInt', 'StartGeoDate', 'DisplayStartHour', 'DisplayEndHour', 'StartTimezoneName'],
   'Calendar.CalendarHelper': ['QuarterStartUTCEpoch', 'QuarterEndUTCEpoch', 'CalendarShownDate'],
@@ -65,7 +66,7 @@ export const REQUIRED_ATTRIBUTES = {
     'Address.AddressSearchHelper_AddressHelper_Edit', 'Address.AddressSearchHelper_Address_Selected'],
   'Address.Address': ['Tag', 'DisplayAddress', 'IsArchived'],
   'Address.Country': ['Name', 'ISO31661A3Code'],
-  'AddressKit.AddressHelper': ['Tag', 'AddressKit.AddressHelper_Country', 'SearchLocalityLanguage', 'SearchTerm', 'SearchSelectedGeonameId',
+  'AddressKit.AddressHelper': ['AddressLine2', 'Door', 'Building', 'Floor', 'AdditionalInformation', 'Tag', 'AddressKit.AddressHelper_Country', 'SearchLocalityLanguage', 'SearchTerm', 'SearchSelectedGeonameId',
     'SearchAddressLanguage', 'SearchAddressTerm', 'Locality', 'AddressLine1', 'PostalCode', 'IsConfirmationDisplayed', 'FormattedAddress'],
   'AddressKit.MapLocationHelper': ['AddressLatitude', 'AddressLongitude'],
   'AddressKit.LocalityHelper': ['Name', 'GeonameId', 'AdministrativeArea', 'Latitude', 'Longitude', 'Population'],
@@ -143,6 +144,10 @@ class Form {
 }
 
 const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+
+/** Plan fields for the optional parts of an address, and the form fields that hold them. */
+export const ADDRESS_DETAILS = { houseNumber: 'AddressLine2', door: 'Door', building: 'Building', floor: 'Floor', notes: 'AdditionalInformation' };
+const details = (spec) => Object.fromEntries(Object.entries(ADDRESS_DETAILS).filter(([k]) => spec[k] !== undefined).map(([k, field]) => [field, String(spec[k])]));
 
 export class Client {
   /**
@@ -231,11 +236,38 @@ export class Client {
     throw new Error(`No country "${wanted}"; use the English name or the three-letter code`);
   }
 
+  /** Open the website's address form (new, or filled from an existing address) and return a way to step through it. */
+  async #addressForm(op, params) {
+    const form = new Form();
+    const opened = form.absorb(await this.call(op, params));
+    const helper = ofType(opened, 'AddressKit.AddressHelper')[0];
+    const map = ofType(opened, 'AddressKit.MapLocationHelper')[0];
+    if (!helper || !map) throw new BackendError('The backend did not return an address form');
+    const own = { AddressHelper: { guid: helper.guid }, MapLocationHelper: { guid: map.guid } };
+    const step = async (stepOp, values, extraParams = {}) => {
+      if (values) form.set(helper.guid, values);
+      return stepOp ? form.absorb(await this.call(stepOp, { ...extraParams, ...own }, form.state())) : null; // no op: fields only
+    };
+    /** Review, save, and confirm the tag is in the address book afterwards. */
+    const save = async (tag) => {
+      await step(OPS.reviewAddress);
+      if (form.get(helper.guid, 'IsConfirmationDisplayed') !== true) throw new BackendError('The backend did not accept the address for confirmation; nothing was saved');
+      const formatted = form.get(helper.guid, 'FormattedAddress');
+      await step(OPS.saveAddress);
+      this.addressBook = undefined;
+      if (!(await this.addresses()).has(tag)) throw new BackendError(`The address "${tag}" is not in the address book after saving`);
+      return { address: formatted };
+    };
+    return { step, save };
+  }
+
   /**
    * Add an address to the address book, the way the website's form does: country, then a city
    * search, then a street search within that city. Refuses when a search is ambiguous.
-   * @param {{tag: string, country: string, city: string, street: string, cityId?: string, streetAsTyped?: boolean}} spec
-   *   cityId picks one of several same-named places; streetAsTyped skips the street lookup
+   * @param {{tag: string, country: string, city: string, street: string, postalCode?: string, cityId?: string, streetAsTyped?: boolean,
+   *   houseNumber?: string, door?: string, building?: string, floor?: string, notes?: string}} spec
+   *   cityId picks one of several same-named places, postalCode one of several same-named streets;
+   *   streetAsTyped skips the street lookup
    * @returns {Promise<{address: string}>} the address as the service formatted it
    */
   async addAddress(spec) {
@@ -243,17 +275,7 @@ export class Client {
     for (const k of ['tag', 'country', 'city', 'street']) if (!spec[k]) throw new Error(`${k} is required`);
     if ((await this.addresses()).has(spec.tag)) throw new Error(`An address tagged "${spec.tag}" already exists`);
     const countryGuid = await this.#country(spec.country);
-
-    const form = new Form();
-    const opened = form.absorb(await this.call(OPS.newAddress, { Athlete: { guid: this.athlete } }));
-    const helper = ofType(opened, 'AddressKit.AddressHelper')[0];
-    const map = ofType(opened, 'AddressKit.MapLocationHelper')[0];
-    if (!helper || !map) throw new BackendError('The backend did not return a new-address form');
-    const params = { AddressHelper: { guid: helper.guid }, MapLocationHelper: { guid: map.guid } };
-    const step = async (op, values, extraParams = {}) => {
-      if (values) form.set(helper.guid, values);
-      return form.absorb(await this.call(op, { ...extraParams, ...params }, form.state()));
-    };
+    const { step, save } = await this.#addressForm(OPS.newAddress, { Athlete: { guid: this.athlete } });
 
     await step(OPS.countryChosen, { Tag: spec.tag, 'AddressKit.AddressHelper_Country': countryGuid, SearchLocalityLanguage: 'en' });
 
@@ -266,21 +288,48 @@ export class Client {
     if (!city) throw new Error(`City "${spec.city}" is ${cities.length ? 'ambiguous' : 'not found'} in ${spec.country}; repeat the step with one of these as cityId. ${cities.map(cityName).join('; ') || 'No candidates.'}`);
     await step(OPS.cityChosen, { SearchSelectedGeonameId: city.attributes.GeonameId.value });
 
+    // The search knows streets, not house numbers; those go in a field of their own (see ADDRESS_DETAILS).
     const streets = ofType(await step(OPS.searchStreet, { SearchAddressLanguage: 'en', SearchAddressTerm: spec.street }), 'AddressKit.AddressSearchItem');
-    const streetName = (i) => `${i.attributes.StreetName.value}, ${i.attributes.PostalCode?.value ?? ''} ${i.attributes.Municipality?.value ?? ''} (${i.attributes.DistanceMeters?.value ?? '?'} m from the centre)`;
-    const exactStreets = streets.filter((i) => same(i.attributes.StreetName.value, spec.street));
+    const streetName = (i) => `${at(i, 'StreetName')}, postalCode ${at(i, 'PostalCode') ?? '?'} ${at(i, 'Municipality') ?? ''} (${at(i, 'DistanceMeters') ?? '?'} m from the centre)`;
+    const matches = streets.filter((i) => same(at(i, 'StreetName'), spec.street) && (!spec.postalCode || same(at(i, 'PostalCode'), spec.postalCode)));
     if (spec.streetAsTyped) await step(OPS.streetAsTyped);
-    else if (exactStreets.length === 1) await step(OPS.streetChosen, null, { AddressSearchItem: { guid: exactStreets[0].guid } });
-    else throw new Error(`Street "${spec.street}" is ${exactStreets.length ? 'ambiguous' : 'not found'} near ${spec.city}. Candidates: ${streets.map(streetName).join('; ') || 'none'}. To save the street line exactly as given (no postal code, located at the city centre), set streetAsTyped.`);
+    else if (matches.length === 1) await step(OPS.streetChosen, null, { AddressSearchItem: { guid: matches[0].guid } });
+    else throw new Error(`Street "${spec.street}" is ${matches.length ? 'ambiguous' : 'not found'} near ${spec.city}. Candidates: ${streets.map(streetName).join('; ') || 'none'}. Repeat with the postalCode of the one meant, or set streetAsTyped to save the street line exactly as given (no postal code, located at the city centre).`);
 
-    await step(OPS.reviewAddress);
-    if (form.get(helper.guid, 'IsConfirmationDisplayed') !== true) throw new BackendError('The backend did not accept the address for confirmation; nothing was saved');
-    const formatted = form.get(helper.guid, 'FormattedAddress');
-    await step(OPS.saveAddress);
+    await step(null, details(spec));
+    return save(spec.tag);
+  }
 
+  /**
+   * Change the tag or the optional details of an existing address. Its location (country, city,
+   * street) cannot be changed here: delete the address and add the new one.
+   * @param {{tag: string, newTag?: string, houseNumber?: string, door?: string, building?: string, floor?: string, notes?: string}} spec
+   *   an empty string clears a detail
+   */
+  async editAddress(spec) {
+    this.#assertStructure();
+    const book = await this.addresses();
+    const address = book.get(spec.tag);
+    if (!address) throw new Error(`No address tagged "${spec.tag}" in the address book`);
+    const tag = spec.newTag ?? spec.tag;
+    if (tag !== spec.tag && book.has(tag)) throw new Error(`An address tagged "${tag}" already exists`);
+    const { step, save } = await this.#addressForm(OPS.editAddress, { Address: { guid: address._guid } });
+    await step(null, { Tag: tag, ...details(spec) });
+    const saved = await save(tag);
+    if (tag !== spec.tag && (await this.addresses()).has(spec.tag)) throw new BackendError(`Saved "${tag}", but "${spec.tag}" is still in the address book; re-read`);
+    return saved;
+  }
+
+  /** Delete one address from the address book, by its tag. */
+  async deleteAddress(spec) {
+    this.#assertStructure();
+    const address = (await this.addresses()).get(spec.tag);
+    if (!address) throw new Error(`No address tagged "${spec.tag}" in the address book`);
+    const json = await this.call(OPS.deleteAddress, { Address: { guid: address._guid } });
+    if (json.datavalidation?.length) throw new BackendError('The backend rejected the delete');
     this.addressBook = undefined;
-    if (!(await this.addresses()).has(spec.tag)) throw new BackendError(`The address "${spec.tag}" is not in the address book after saving`);
-    return { address: formatted };
+    if ((await this.addresses()).has(spec.tag)) throw new BackendError(`Delete was accepted but "${spec.tag}" is still in the address book`);
+    return { deleted: true };
   }
 
   #newAddressHelper(addressGuid) {
@@ -292,22 +341,38 @@ export class Client {
     return { obj: { objectType: 'Address.AddressSearchHelper', guid, attributes }, changes: { 'Address.AddressSearchHelper_Address_Selected': { value: addressGuid } } };
   }
 
+  /** A client-side address picker pointing at one address-book entry, with that address's time zone. */
+  async #place(tag) {
+    const address = (await this.addresses()).get(tag);
+    if (!address) throw new Error(`No address tagged "${tag}" in the address book`);
+    const picker = this.#newAddressHelper(address._guid);
+    const json = await this.call(OPS.addressTimeZone, { AddressSearchHelper: { guid: picker.obj.guid } }, { changes: { [picker.obj.guid]: picker.changes }, objects: [picker.obj] });
+    const tz = ofType(json, 'System.TimeZone')[0];
+    if (!tz) throw new BackendError(`No time zone returned for address "${tag}"`);
+    return { ...picker, tzGuid: tz.guid, tzCode: tz.attributes.Code.value };
+  }
+
   /**
-   * Add one entry covering every day from `from` to `until` (inclusive) at one address.
-   * @param {{type: string, addressTag: string, from: string, until?: string, start?: string, end?: string, phone?: string}} spec
+   * Add one entry. Training, overnight, timeslot and competition cover every day from `from` to
+   * `until` (inclusive) at one address. Travel is a single day from one address to another.
+   * @param {{type: string, addressTag: string, toAddressTag?: string, from: string, until?: string,
+   *   start?: string, end?: string, phone?: string, transport?: string, booking?: string}} spec
    * @returns {Promise<{occurrences: number}>} the server's own count of days created
    */
   async add(spec) {
     this.#assertStructure();
     if (!VERIFIED_ADD.has(spec.type)) throw new Error(`Adding is not verified for type "${spec.type}"`);
+    const travel = spec.type === 'Transit';
     const timed = spec.type !== 'Training';
     if (timed !== Boolean(spec.start && spec.end)) throw new Error(`${spec.type} entries ${timed ? 'need' : 'do not take'} start and end`);
     const fromMs = dayMs(spec.from);
     const untilMs = dayMs(spec.until ?? spec.from);
     if (untilMs < fromMs) throw new Error('until is before from');
+    if (travel && untilMs !== fromMs) throw new Error('A travel entry covers a single day');
+    if (travel && !(spec.toAddressTag && TRANSPORT.includes(spec.transport))) throw new Error(`A travel entry needs a destination address and a transport: ${TRANSPORT.join(', ')}`);
 
-    const address = (await this.addresses()).get(spec.addressTag);
-    if (!address) throw new Error(`No address tagged "${spec.addressTag}" in the address book`);
+    const origin = await this.#place(spec.addressTag);
+    const destination = travel ? await this.#place(spec.toAddressTag) : origin;
     const q = await this.quarter(spec.from);
     if (untilMs > q.end) throw new Error('An entry cannot span two quarters; split it at the quarter boundary');
 
@@ -318,32 +383,36 @@ export class Client {
     const helper = ofType(draftJson, 'Calendar.CalendarHelper')[0];
     if (!draft || !helper) throw new BackendError('The backend did not return a draft entry');
 
-    const ah = this.#newAddressHelper(address._guid);
-    const tzJson = await this.call(OPS.addressTimeZone, { AddressSearchHelper: { guid: ah.obj.guid } }, { changes: { [ah.obj.guid]: ah.changes }, objects: [ah.obj] });
-    const tz = ofType(tzJson, 'System.TimeZone')[0];
-    if (!tz) throw new BackendError(`No time zone returned for address "${spec.addressTag}"`);
-    const tzCode = tz.attributes.Code.value;
-
     const set = {
-      TimezoneStart: tzCode, TimezoneEnd: tzCode,
-      'Calendar.CalendarEvent_TimeZone_Start': tz.guid, 'Calendar.CalendarEvent_TimeZone_End': tz.guid,
-      'Calendar.CalendarEvent_AddressSearchHelper_Start': ah.obj.guid, 'Calendar.CalendarEvent_AddressSearchHelper_End': ah.obj.guid,
+      TimezoneStart: origin.tzCode, TimezoneEnd: destination.tzCode,
+      'Calendar.CalendarEvent_TimeZone_Start': origin.tzGuid, 'Calendar.CalendarEvent_TimeZone_End': destination.tzGuid,
+      'Calendar.CalendarEvent_AddressSearchHelper_Start': origin.obj.guid, 'Calendar.CalendarEvent_AddressSearchHelper_End': destination.obj.guid,
       StartDate: fromMs, EndDate: fromMs,
-      UntilDate: untilMs + DAY_MS - 1000, // last second of the final day, as the website sends it for ranges
-      SelectionMode: 'FT', // "From - To"
     };
+    if (travel) {
+      // As the website's travel form sends it: the default "single day" mode, no range, no IsTimeSpecified.
+      Object.assign(set, { UntilDate: fromMs, TravelType: spec.transport });
+      if (spec.booking) set.ReservationNumber = spec.booking;
+    } else {
+      set.UntilDate = untilMs + DAY_MS - 1000; // last second of the final day, as the website sends it for ranges
+      set.SelectionMode = 'FT'; // "From - To"
+      if (timed) set.IsTimeSpecified = true;
+    }
     if (timed) {
       const [sh, sm] = hhmm(spec.start);
       const [eh, em] = hhmm(spec.end);
-      Object.assign(set, { IsTimeSpecified: true, StartHour: sh, StartMinute: sm, EndHour: eh, EndMinute: em });
+      Object.assign(set, { StartHour: sh, StartMinute: sm, EndHour: eh, EndMinute: em });
     }
     if (spec.phone) set.ExtraInformation = spec.phone; // "Phone number for this entry"
     const draftChanges = { ...(draftJson.changes?.[draft.guid] ?? {}) };
     for (const [k, v] of Object.entries(set)) draftChanges[k] = { value: v };
 
+    const pickers = travel ? [origin, destination] : [origin];
+    const changes = { [draft.guid]: draftChanges, [helper.guid]: draftJson.changes?.[helper.guid] ?? {} };
+    for (const p of pickers) changes[p.obj.guid] = p.changes;
     const saved = await this.call(OPS.saveEntry,
       { CalendarHelper: { guid: helper.guid }, CalendarEvent: { guid: draft.guid }, Athlete: { guid: this.athlete } },
-      { changes: { [draft.guid]: draftChanges, [helper.guid]: draftJson.changes?.[helper.guid] ?? {}, [ah.obj.guid]: ah.changes }, objects: [draft, helper, ah.obj] });
+      { changes, objects: [draft, helper, ...pickers.map((p) => p.obj)] });
     if (saved.datavalidation?.length) {
       const msgs = saved.datavalidation.flatMap((d) => d.errorFields ?? []).map((f) => `${f.name}: ${f.message}`);
       throw new BackendError(`The backend rejected the entry: ${msgs.join('; ')}`);

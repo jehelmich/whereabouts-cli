@@ -88,10 +88,18 @@ whereabouts apply plan.json --yes
 
 Use `-` in place of the file to pass the plan on stdin.
 
-**add**: `type` is `training`, `overnight`, `timeslot` or `competition`. `until` is
-inclusive and defaults to `from`. `training` is all-day; the others need `start` and
-`end`, which apply to every day of the range. An entry cannot cross a calendar quarter;
-split it. A competition has no title of its own: it is shown under the tag of its address.
+**add**: `type` is `training`, `overnight`, `timeslot`, `competition` or `travel`.
+`until` is inclusive and defaults to `from`. `training` is all-day; the others need
+`start` and `end`, which apply to every day of the range. An entry cannot cross a
+calendar quarter; split it. A competition has no title of its own: it is shown under the
+tag of its address.
+
+A `travel` entry is a single day from `address` to `to`, with a `transport` of `plane`,
+`train`, `boat` or `other`, and an optional `booking` reference:
+
+```json
+{ "action": "add", "type": "travel", "address": "Hotel", "to": "Home", "transport": "plane", "booking": "ABC123", "from": "2027-01-09", "start": "15:30", "end": "22:00" }
+```
 
 **add_address**: adds an address to the address book, which later steps of the same plan
 can use.
@@ -101,11 +109,25 @@ can use.
 ```
 
 `country` is the English name or three-letter code. `city` and `street` are looked up by
-the service; `street` is a street name without a house number. If a lookup is ambiguous
-or finds nothing, the step fails **before anything is saved** and the error lists the
-candidates. Then repeat it with `cityId` (one of the listed ids), or with
-`"streetAsTyped": true` to store the street line exactly as given (for places without
-street names; such an address has no postal code and is located at the city centre).
+the service; `street` is a street name without a house number. Optional details go in
+fields of their own: `houseNumber`, `door`, `building`, `floor`, `notes`.
+
+If a lookup is ambiguous or finds nothing, the step fails **before anything is saved**
+and the error lists the candidates. Then repeat it with `cityId` (for same-named places),
+`postalCode` (for same-named streets), or `"streetAsTyped": true` to store the street
+line exactly as given (for places without street names; such an address has no postal
+code and is located at the city centre).
+
+**edit_address**: renames an address (`newTag`) or changes its optional details; an
+empty string clears one. Where the address is cannot be changed: delete it and add anew.
+
+```json
+{ "action": "edit_address", "tag": "Home", "newTag": "Parents", "houseNumber": "24", "floor": "" }
+```
+
+**delete_address**: `{ "action": "delete_address", "tag": "Old flat" }`. Entries already
+made with an address keep their own copy of it, under the tag it had when they were
+made; renaming or deleting the address does not change them.
 
 **delete**: `date` is any date the entry is listed on. `scope: "all"` removes the whole
 entry; `scope: "this"` removes that one day and leaves the rest. Exactly one entry must
@@ -136,9 +158,9 @@ Things to know when planning:
   asked for; overlaps show up as `issues` in the next snapshot. Choosing ranges is up to
   the caller. One entry per stay is easiest to maintain; `scope: "this"` leaves a hole
   in a series.
-- **Not supported:** adding `travel` entries, house numbers on addresses, and deleting or
-  editing addresses. These are done on the website. Travel entries can be read and
-  deleted here.
+- **Not supported:** changing an entry in place (delete it and add it again), deleting
+  "this and following days" of an entry, and submitting a quarter. Submission stays on
+  the website, by a person.
 - Each step takes one to three seconds.
 
 Error codes: `not_logged_in`, `invalid_plan` (shape; has `problems`), `plan_blocked`

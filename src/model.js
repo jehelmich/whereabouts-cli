@@ -1,7 +1,7 @@
 // Pure functions: turn what the service returns into plain data, and check a plan before it runs.
 // No network, no clock, no files, so everything here is unit-tested.
 
-import { dayMs, VERIFIED_ADD } from './client.js';
+import { dayMs, VERIFIED_ADD, TRANSPORT, ADDRESS_DETAILS } from './client.js';
 
 /** Public names for the service's entry types. */
 export const TYPE_NAMES = { training: 'Training', overnight: 'Overnight', timeslot: 'Timeslot', travel: 'Transit', competition: 'Competition' };
@@ -71,7 +71,10 @@ export function toIssues(quarter) {
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
 
-const ALLOWED_KEYS = { add: ['action', 'type', 'address', 'from', 'until', 'start', 'end', 'phone'], delete: ['action', 'type', 'name', 'date', 'scope'], add_address: ['action', 'tag', 'country', 'city', 'street', 'cityId', 'streetAsTyped'] };
+const DETAIL_KEYS = Object.keys(ADDRESS_DETAILS);
+const DETAIL_SCHEMA = Object.fromEntries(DETAIL_KEYS.map((k) => [k, { type: 'string' }]));
+const ALLOWED_KEYS = { add: ['action', 'type', 'address', 'to', 'transport', 'booking', 'from', 'until', 'start', 'end', 'phone'], delete: ['action', 'type', 'name', 'date', 'scope'], add_address: ['action', 'tag', 'country', 'city', 'street', 'postalCode', 'cityId', 'streetAsTyped', ...DETAIL_KEYS],
+  edit_address: ['action', 'tag', 'newTag', ...DETAIL_KEYS], delete_address: ['action', 'tag'] };
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** JSON Schema of a plan, for consumers that want to validate before calling. */
@@ -90,8 +93,11 @@ export const PLAN_SCHEMA = {
         additionalProperties: false,
         properties: {
           action: { const: 'add' },
-          type: { enum: ['training', 'overnight', 'timeslot', 'competition'], description: 'training is all-day; the others need start and end' },
-          address: { type: 'string', description: 'A `tag` from the snapshot address list' },
+          type: { enum: ['training', 'overnight', 'timeslot', 'competition', 'travel'], description: 'training is all-day; the others need start and end' },
+          address: { type: 'string', description: 'A `tag` from the snapshot address list. For travel: where the journey starts' },
+          to: { type: 'string', description: 'Travel only, required: tag of the address where the journey ends' },
+          transport: { enum: ['plane', 'train', 'boat', 'other'], description: 'Travel only, required' },
+          booking: { type: 'string', description: 'Travel only, optional: booking reference or flight number' },
           from: { type: 'string', format: 'date', description: 'YYYY-MM-DD. For overnight: the evening the night starts' },
           until: { type: 'string', format: 'date', description: 'Last day, inclusive. Defaults to `from`' },
           start: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'Local time at the address' },
@@ -110,9 +116,25 @@ export const PLAN_SCHEMA = {
           country: { type: 'string', description: 'English name or three-letter code, e.g. "Germany" or "DEU"' },
           city: { type: 'string', description: 'City, town or village as the service knows it' },
           street: { type: 'string', description: 'Street name only, without a house number' },
+          postalCode: { type: 'string', description: 'Only when several streets share the name: the postal code of the one meant, from the candidates listed in the error' },
+          ...DETAIL_SCHEMA,
           streetAsTyped: { type: 'boolean', description: 'Save the street line exactly as given instead of looking it up; for places without street names' },
           cityId: { type: 'string', description: 'Only when the city name is ambiguous: an id from the candidates listed in the error' },
         },
+      },
+      {
+        type: 'object',
+        description: 'Rename an address or change its optional details. An empty string clears a detail. To change where it is, delete it and add a new one.',
+        required: ['action', 'tag'],
+        additionalProperties: false,
+        properties: { action: { const: 'edit_address' }, tag: { type: 'string' }, newTag: { type: 'string' }, ...DETAIL_SCHEMA },
+      },
+      {
+        type: 'object',
+        description: 'Delete one address from the address book. Entries already made with it keep their own copy of the address.',
+        required: ['action', 'tag'],
+        additionalProperties: false,
+        properties: { action: { const: 'delete_address' }, tag: { type: 'string' } },
       },
       {
         type: 'object',
@@ -145,11 +167,21 @@ export function checkPlan(plan) {
     const date = (v, name) => { try { dayMs(v); return true; } catch (e) { bad(`${name}: ${e.message}`); return false; } };
     // A misspelt key (say "untill") must not silently turn a range into a single day.
     for (const key of Object.keys(raw ?? {})) if (ALLOWED_KEYS[raw.action] && !ALLOWED_KEYS[raw.action].includes(key)) bad(`unknown field "${key}"`);
+    const texts = (keys) => Object.fromEntries(keys.filter((k) => raw[k] != null).map((k) => [k, String(raw[k])]));
     if (raw?.action === 'add_address') {
       for (const k of ['tag', 'country', 'city', 'street']) if (typeof raw[k] !== 'string' || !raw[k].trim()) bad(`${k} is required`);
-      steps.push({ action: 'add_address', tag: raw.tag, country: raw.country, city: raw.city, street: raw.street, cityId: raw.cityId, streetAsTyped: raw.streetAsTyped === true });
+      steps.push({ ...texts(DETAIL_KEYS), action: 'add_address', tag: raw.tag, country: raw.country, city: raw.city, street: raw.street, postalCode: raw.postalCode, cityId: raw.cityId, streetAsTyped: raw.streetAsTyped === true });
       return;
     }
+    if (raw?.action === 'edit_address' || raw?.action === 'delete_address') {
+      if (typeof raw.tag !== 'string' || !raw.tag.trim()) bad('tag is required');
+      const changes = raw.action === 'edit_address' ? texts(['newTag', ...DETAIL_KEYS]) : {};
+      if (raw.action === 'edit_address' && Object.keys(changes).length === 0) bad(`nothing to change; give newTag or one of ${DETAIL_KEYS.join(', ')}`);
+      if (changes.newTag !== undefined && !changes.newTag.trim()) bad('newTag cannot be empty');
+      steps.push({ ...changes, action: raw.action, tag: raw.tag });
+      return;
+    }
+    if (raw?.action !== 'add' && raw?.action !== 'delete') { bad('action must be "add", "delete", "add_address", "edit_address" or "delete_address"'); return; }
     const type = TYPE_NAMES[String(raw?.type ?? '').toLowerCase()];
     if (!type) bad(`type must be one of ${Object.keys(TYPE_NAMES).join(', ')}`);
     if (raw?.action === 'add') {
@@ -163,13 +195,19 @@ export function checkPlan(plan) {
       const timed = type !== 'Training';
       if (type && timed && !(TIME.test(raw.start ?? '') && TIME.test(raw.end ?? ''))) bad('start and end are required as HH:MM');
       if (type && !timed && (raw.start || raw.end)) bad('training entries are all-day; remove start and end');
-      steps.push({ action: 'add', type, addressTag: raw.address, from: raw.from, until, start: raw.start, end: raw.end, phone: raw.phone });
+      const transport = TRANSPORT.find((t) => t.toLowerCase() === String(raw.transport ?? '').toLowerCase());
+      if (type === 'Transit') {
+        if (!raw.to) bad('to (the tag of the destination address) is required for travel');
+        if (!transport) bad(`transport must be one of ${TRANSPORT.map((t) => t.toLowerCase()).join(', ')}`);
+        if (raw.until && raw.until !== raw.from) bad('a travel entry covers a single day; remove until');
+      } else if (raw.to || raw.transport || raw.booking) bad('to, transport and booking apply to travel only');
+      steps.push({ action: 'add', type, addressTag: raw.address, toAddressTag: raw.to, transport, booking: raw.booking, from: raw.from, until, start: raw.start, end: raw.end, phone: raw.phone });
     } else if (raw?.action === 'delete') {
       if (!raw.name) bad('name (the entry name from the snapshot) is required');
       date(raw.date, 'date');
       if (raw.scope !== 'this' && raw.scope !== 'all') bad('scope must be "this" (that day only) or "all" (the whole entry)');
       steps.push({ action: 'delete', type, name: raw.name, date: raw.date, scope: raw.scope });
-    } else bad('action must be "add", "delete" or "add_address"');
+    } else bad('action must be "add", "delete", "add_address", "edit_address" or "delete_address"');
   });
   return { steps, problems };
 }
@@ -197,7 +235,19 @@ export function preflight(steps, addressTags, days) {
       tags.add(s.tag);
       return null;
     }
-    if (s.action === 'add') return tags.has(s.addressTag) ? null : `no address tagged "${s.addressTag}"; known tags: ${[...tags].join(', ')}`;
+    if (s.action === 'edit_address' || s.action === 'delete_address') {
+      if (!tags.has(s.tag)) return `no address tagged "${s.tag}"; known tags: ${[...tags].join(', ')}`;
+      if (s.action === 'delete_address' || (s.newTag && s.newTag !== s.tag)) tags.delete(s.tag);
+      if (s.newTag && s.newTag !== s.tag) {
+        if (tags.has(s.newTag)) return `an address tagged "${s.newTag}" already exists`;
+        tags.add(s.newTag);
+      }
+      return null;
+    }
+    if (s.action === 'add') {
+      const unknown = [s.addressTag, s.toAddressTag].find((t) => t && !tags.has(t));
+      return unknown ? `no address tagged "${unknown}"; known tags: ${[...tags].join(', ')}` : null;
+    }
     const type = PUBLIC_NAME[s.type];
     const n = days.filter((d) => d.type === type && d.name === s.name && d.date === s.date).length;
     return n === 1 ? null : `${n} entries match ${type} "${s.name}" on ${s.date}; exactly 1 is required`;
@@ -206,11 +256,15 @@ export function preflight(steps, addressTags, days) {
 
 /** One plain-language line per step. */
 export function describeStep(s) {
-  if (s.action === 'add_address') return `add address "${s.tag}": ${s.street}, ${s.city}, ${s.country}`;
+  const extras = (keys) => keys.filter((k) => s[k] !== undefined).map((k) => `${k} "${s[k]}"`).join(', ');
+  if (s.action === 'add_address') return `add address "${s.tag}": ${s.street}, ${s.city}, ${s.country}${extras(DETAIL_KEYS) ? ` (${extras(DETAIL_KEYS)})` : ''}`;
+  if (s.action === 'edit_address') return `change address "${s.tag}": ${extras(['newTag', ...DETAIL_KEYS])}`;
+  if (s.action === 'delete_address') return `delete address "${s.tag}"`;
   const type = PUBLIC_NAME[s.type] ?? s.type;
   if (s.action === 'add') {
     const when = s.from === s.until ? s.from : `${s.from} to ${s.until}`;
-    return `add ${type} at "${s.addressTag}", ${when}, ${s.start ? `${s.start}-${s.end}` : 'all day'}${s.phone ? `, phone ${s.phone}` : ''}`;
+    const where = s.toAddressTag ? `from "${s.addressTag}" to "${s.toAddressTag}" by ${s.transport.toLowerCase()}${s.booking ? ` (booking ${s.booking})` : ''}` : `at "${s.addressTag}"`;
+    return `add ${type} ${where}, ${when}, ${s.start ? `${s.start}-${s.end}` : 'all day'}${s.phone ? `, phone ${s.phone}` : ''}`;
   }
   return `delete ${type} "${s.name}" on ${s.date} (${s.scope === 'all' ? 'the whole entry' : 'that day only'})`;
 }

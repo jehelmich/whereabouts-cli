@@ -50,7 +50,7 @@ test('add refuses bad input before any write', async () => {
   await assert.rejects(c.add({ type: 'Training', addressTag: 'Nowhere', from: '2027-01-10' }), /No address tagged "Nowhere"/);
   await assert.rejects(c.add({ type: 'Overnight', addressTag: 'Home', from: '2027-01-10' }), /need start and end/);
   await assert.rejects(c.add({ type: 'Training', addressTag: 'Club', from: '2027-03-30', until: '2027-04-02' }), /cannot span two quarters/);
-  await assert.rejects(c.add({ type: 'Transit', addressTag: 'Home', from: '2027-01-09', start: '15:30', end: '22:00' }), /not verified/);
+  await assert.rejects(c.add({ type: 'Transit', addressTag: 'Home', from: '2027-01-09', start: '15:30', end: '22:00' }), /needs a destination address and a transport/);
   assert.equal(b.state.calls.filter((x) => x.operationId === OPS.saveEntry).length, 0);
 });
 
@@ -116,4 +116,38 @@ test('an ambiguous city or unknown street stops before anything is saved', async
   // The two escape hatches: pick the city by id, keep the street line as typed.
   assert.equal((await c.addAddress({ tag: 'A', country: 'Germany', city: 'Twin', cityId: '3', street: 'Farm 12', streetAsTyped: true })).address, 'Farm 12, place 3');
   assert.equal(saves(), 1);
+});
+
+test('travel sends two distinct address pickers, each with its own address', async () => {
+  const b = fakeBackend();
+  await client(b).add({ type: 'Transit', addressTag: 'Home', toAddressTag: 'Club', from: '2027-01-09', start: '15:30', end: '22:00', transport: 'Plane', booking: 'ABC123' });
+  const save = b.state.calls.find((x) => x.operationId === OPS.saveEntry);
+  const draft = save.changes[save.params.CalendarEvent.guid];
+  const [from, to] = [draft['Calendar.CalendarEvent_AddressSearchHelper_Start'].value, draft['Calendar.CalendarEvent_AddressSearchHelper_End'].value];
+  assert.notEqual(from, to); // ids this large must not be built with ordinary numbers, or the two collapse into one
+  assert.deepEqual([save.changes[from], save.changes[to]].map((c) => c['Address.AddressSearchHelper_Address_Selected'].value), ['900', '901']);
+  assert.deepEqual([draft.TravelType.value, draft.ReservationNumber.value, draft.UntilDate.value, draft.SelectionMode], ['Plane', 'ABC123', Date.UTC(2027, 0, 9), undefined]);
+});
+
+test('address details are sent as their own fields, and a postal code picks between same-named streets', async () => {
+  const b = fakeBackend();
+  const c = client(b);
+  await assert.rejects(c.addAddress({ tag: 'A', country: 'Germany', city: 'Twin', cityId: '3', street: 'River Road' }), /ambiguous.*postalCode 111.*postalCode 222/);
+  const r = await c.addAddress({ tag: 'A', country: 'Germany', city: 'Twin', cityId: '3', street: 'River Road', postalCode: '222', houseNumber: '7', floor: '2' });
+  assert.equal(r.address, 'River Road, 7, Fl 2, place 3');
+  const save = b.state.calls.find((x) => x.operationId === OPS.saveAddress);
+  assert.deepEqual([save.changes.ah.PostalCode.value, save.changes.ah.AddressLine2.value, save.changes.ah.Door], ['222', '7', undefined]);
+});
+
+test('an address is renamed and its details changed in place, then deleted', async () => {
+  const b = fakeBackend();
+  const c = client(b);
+  const r = await c.editAddress({ tag: 'Home', newTag: 'House', houseNumber: '9', floor: '' });
+  assert.equal(r.address, 'Old Road, 9, Town'); // floor cleared, the rest of the stored address kept
+  assert.deepEqual([...(await c.addresses()).keys()], ['House', 'Club']);
+  assert.equal(b.state.addresses[0].guid, '900'); // the same address, not a new one
+  await assert.rejects(c.editAddress({ tag: 'House', newTag: 'Club' }), /already exists/);
+  await assert.rejects(c.deleteAddress({ tag: 'Home' }), /No address tagged "Home"/);
+  await c.deleteAddress({ tag: 'House' });
+  assert.deepEqual([...(await c.addresses()).keys()], ['Club']);
 });

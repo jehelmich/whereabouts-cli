@@ -9,6 +9,11 @@ import { toDays, checkPlan, quartersNeeded, preflight, describeStep } from './mo
  * @param {boolean} execute false = check only, change nothing
  * @returns {Promise<{outcome: 'ok'|'rejected'|'failed', doc: object}>}
  */
+const ACTIONS = {
+  add: (c, s) => c.add(s), delete: (c, s) => c.delete(s),
+  add_address: (c, s) => c.addAddress(s), edit_address: (c, s) => c.editAddress(s), delete_address: (c, s) => c.deleteAddress(s),
+};
+
 export async function runPlan(client, plan, execute) {
   const rejected = (code, message, extra) => ({ outcome: 'rejected', doc: { ok: false, applied: false, error: { code, message }, ...extra } });
 
@@ -28,7 +33,7 @@ export async function runPlan(client, plan, execute) {
   for (const [i, step] of steps.entries()) {
     if (failed) { report[i].status = 'not_attempted'; continue; }
     try {
-      const result = await { add: () => client.add(step), delete: () => client.delete(step), add_address: () => client.addAddress(step) }[step.action]();
+      const result = await ACTIONS[step.action](client, step);
       report[i].status = 'done';
       if (result.occurrences) report[i].days = result.occurrences;
       if (result.address) report[i].address = result.address;

@@ -86,16 +86,27 @@ export function fakeBackend(quirks = {}) {
         return { status: 200, json: { changes: { ah: { Locality: { value: `place ${v('ah', 'SearchSelectedGeonameId')}` } } } } };
       case OPS.searchStreet: {
         const found = String(v('ah', 'SearchAddressTerm')).toLowerCase() === 'river road'; // the real search ignores case
-        return { status: 200, json: { objects: found ? [{ objectType: 'AddressKit.AddressSearchItem', guid: 'st1', attributes: { StreetName: { value: 'River Road' }, PostalCode: { value: '111' }, Municipality: { value: 'Town' }, DistanceMeters: { value: '5' } } }] : [] } };
+        const item = (guid, code) => ({ objectType: 'AddressKit.AddressSearchItem', guid, attributes: { StreetName: { value: 'River Road' }, PostalCode: { value: code }, Municipality: { value: 'Town' }, DistanceMeters: { value: '5' } } });
+        const twice = v('ah', 'SearchSelectedGeonameId') === '3'; // in the second "Twin", two streets share the name
+        return { status: 200, json: { objects: found ? [item('st1', '111'), ...(twice ? [item('st2', '222')] : [])] : [] } };
       }
       case OPS.streetChosen:
-        return { status: 200, json: { changes: { ah: { AddressLine1: { value: 'River Road' }, PostalCode: { value: '111' } } } } };
+        return { status: 200, json: { changes: { ah: { AddressLine1: { value: 'River Road' }, PostalCode: { value: body.params.AddressSearchItem.guid === 'st2' ? '222' : '111' } } } } };
       case OPS.streetAsTyped:
         return { status: 200, json: { changes: { ah: { AddressLine1: { value: v('ah', 'SearchAddressTerm') } } } } };
       case OPS.reviewAddress:
-        return { status: 200, json: { changes: { ah: { IsConfirmationDisplayed: { value: Boolean(v('ah', 'AddressLine1')) }, FormattedAddress: { value: `${v('ah', 'AddressLine1')}, ${v('ah', 'Locality')}` } } } } };
+        return { status: 200, json: { changes: { ah: { IsConfirmationDisplayed: { value: Boolean(v('ah', 'AddressLine1')) }, FormattedAddress: { value: [v('ah', 'AddressLine1'), v('ah', 'AddressLine2'), v('ah', 'Floor') && `Fl ${v('ah', 'Floor')}`, v('ah', 'Locality')].filter(Boolean).join(', ') } } } } };
       case OPS.saveAddress:
-        state.addresses.push({ guid: String(seq++), Tag: v('ah', 'Tag'), tz: 'Europe/Berlin', line: v('ah', 'FormattedAddress') });
+        if (v('ah', 'AddressKit.AddressHelper_Address')) Object.assign(state.addresses.find((a) => a.guid === v('ah', 'AddressKit.AddressHelper_Address')), { Tag: v('ah', 'Tag') });
+        else state.addresses.push({ guid: String(seq++), Tag: v('ah', 'Tag'), tz: 'Europe/Berlin' });
+        return { status: 200, json: {} };
+      case OPS.editAddress: {
+        const a = state.addresses.find((x) => x.guid === body.params.Address.guid);
+        return { status: 200, json: { objects: [{ objectType: 'AddressKit.AddressHelper', guid: 'ah', attributes: {} }, { objectType: 'AddressKit.MapLocationHelper', guid: 'ml', attributes: {} }],
+          changes: { ah: { 'AddressKit.AddressHelper_Address': { value: a.guid }, Tag: { value: a.Tag }, AddressLine1: { value: 'Old Road' }, Locality: { value: 'Town' }, Floor: { value: '4' } } } } };
+      }
+      case OPS.deleteAddress:
+        state.addresses = state.addresses.filter((a) => a.guid !== body.params.Address.guid);
         return { status: 200, json: {} };
       default: return { status: 500, json: null };
     }

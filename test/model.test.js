@@ -47,8 +47,11 @@ test('preflight checks a plan against the account without writing', () => {
 });
 
 test('the published schema names the same actions and types the checker accepts', () => {
-  const [add, , del] = PLAN_SCHEMA.items.oneOf;
-  for (const type of add.properties.type.enum) assert.deepEqual(checkPlan([{ action: 'add', type, address: 'A', from: '2027-01-01', ...(type === 'training' ? {} : { start: '07:00', end: '08:00' }) }]).problems, []);
+  const byAction = Object.fromEntries(PLAN_SCHEMA.items.oneOf.map((o) => [o.properties.action.const, o]));
+  const { add, delete: del } = byAction;
+  for (const action of Object.keys(byAction)) assert.ok(checkPlan([{ action: 'nope' }]).problems.some((p) => p.includes(`"${action}"`)), action); // the error lists every action
+  const extra = { training: {}, travel: { start: '07:00', end: '08:00', to: 'B', transport: 'train' } };
+  for (const type of add.properties.type.enum) assert.deepEqual(checkPlan([{ action: 'add', type, address: 'A', from: '2027-01-01', ...(extra[type] ?? { start: '07:00', end: '08:00' }) }]).problems, []);
   for (const type of del.properties.type.enum) assert.deepEqual(checkPlan([{ action: 'delete', type, name: 'A', date: '2027-01-01', scope: 'this' }]).problems, []);
 });
 
@@ -56,16 +59,17 @@ test('plan check reports every problem and blocks unsupported adds', () => {
   const { problems } = checkPlan([
     { action: 'add', type: 'overnight', address: 'Home', from: '2027-01-09', until: '2027-01-01', start: '23:00', end: '05:00' },
     { action: 'add', type: 'training', address: 'Club', from: '2027-01-09', start: '09:00', end: '10:00' },
-    { action: 'add', type: 'travel', address: 'Home', from: '2027-01-09', start: '15:30', end: '22:00' },
+    { action: 'add', type: 'travel', address: 'Home', from: '2027-01-09', start: '15:30', end: '22:00', transport: 'car' },
     { action: 'delete', type: 'timeslot', name: 'Home', date: '2027-13-01', scope: 'future' },
     { action: 'submit' },
   ]);
   assert.match(problems.join('\n'), /Step 1: until is before from/);
   assert.match(problems.join('\n'), /Step 2: training entries are all-day/);
-  assert.match(problems.join('\n'), /Step 3: adding travel entries is not supported/);
+  assert.match(problems.join('\n'), /Step 3: to \(the tag of the destination address\) is required for travel/);
+  assert.match(problems.join('\n'), /Step 3: transport must be one of plane, train, boat, other/);
   assert.match(problems.join('\n'), /Step 4: date: .*not a real calendar date/);
   assert.match(problems.join('\n'), /Step 4: scope must be/);
-  assert.match(problems.join('\n'), /Step 5: .*action must be "add", "delete" or "add_address"/);
+  assert.match(problems.join('\n'), /Step 5: .*action must be "add", "delete", "add_address", "edit_address" or "delete_address"/);
   assert.deepEqual(checkPlan([]).problems, ['The plan must be a non-empty list of steps.']);
 });
 
@@ -87,4 +91,18 @@ test('calendar export: absolute times, all-day training, no coordinates, legal l
   const folded = fold(`SUMMARY:${'ö'.repeat(80)}`);
   for (const line of folded.split('\r\n')) assert.ok(Buffer.byteLength(line) <= 75);
   assert.equal(folded.replace(/\r\n /g, ''), `SUMMARY:${'ö'.repeat(80)}`);
+});
+
+test('address steps are checked in order: a later step sees renames and deletions', () => {
+  const { steps, problems } = checkPlan([
+    { action: 'edit_address', tag: 'Home', newTag: 'House', floor: '' },
+    { action: 'delete_address', tag: 'Club' },
+    { action: 'add', type: 'training', address: 'Home', from: '2027-01-01' },
+    { action: 'add', type: 'training', address: 'House', from: '2027-01-01' },
+    { action: 'add', type: 'training', address: 'Club', from: '2027-01-01' },
+  ]);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(preflight(steps, new Set(['Home', 'Club']), []).map((p) => p && p.split(';')[0]), [null, null, 'no address tagged "Home"', null, 'no address tagged "Club"']);
+  assert.match(checkPlan([{ action: 'edit_address', tag: 'Home' }]).problems[0], /nothing to change/);
+  assert.match(checkPlan([{ action: 'delete_address', tag: 'Home', floor: '1' }]).problems[0], /unknown field "floor"/);
 });
