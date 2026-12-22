@@ -1,0 +1,280 @@
+// Direct client for Athlete Center's backend endpoint (POST /xas/).
+//
+// Everything in this file was established against the live service on
+// 2026-12-22 and is recorded here exactly as observed. Nothing is guessed:
+// where a behaviour is unverified it is refused, not attempted.
+//
+// How the backend works (observed):
+//  - One endpoint, POST /xas/, JSON body {action:"runtimeOperation", operationId, params, changes, objects}.
+//  - Auth is the session cookie plus an X-Csrf-Token header. A wrong token gives 401.
+//  - Responses carry `objects` (shape, with a server hash) and `changes` (values, keyed by guid).
+//    A value may live in either place; always read changes first, then attributes (see `value`).
+//  - Form state is not stored on the server between calls. Every call must send back the
+//    non-persistent objects it refers to (`objects`) together with their current values (`changes`).
+//  - A rejected save returns HTTP 200 with a `datavalidation` array and no validation result.
+//    A successful save returns an EventEngine.EventValidationResult {IsValid, OccurrenceCount}.
+//  - The calendar helper object is tied to ONE quarter. Dates outside it are rejected
+//    ("Please enter a valid start date"). Switch quarter with OPS.switchQuarter first.
+//  - After a quarter switch the occurrences for that quarter are in the switch response itself.
+//    OPS.filterOccurrences returns whatever the server last computed for that helper and must NOT
+//    be used to read a quarter (it returned the previous quarter's rows in testing).
+
+/** Operation ids as deployed on 2026-12-22. `selfCheck` must pass before any write. */
+export const OPS = {
+  openCalendar: 'mGTrAMcW+l+FcLQnvrtXqw', // params {} -> CalendarHelper, Events, DisplayEvents, Flags (current quarter)
+  switchQuarter: 'TUJ+ZKvNdlmuLM4iG4LPSw', // params {CalendarHelper, Athlete}; set CalendarShownDate on the helper first
+  listAddresses: 'WND69YdfZFiUNlLWv7CErA', // params {Athlete} -> Address.Address[]
+  newEntry: 'QnL/bOSD+F6aM5q1m0ik7Q', // params {ENUM_EventType, CalendarHelper_CurrentContext, Athlete} -> CalendarEvent draft
+  addressTimeZone: 'h886TR6r6FiCtDfIxgaHvA', // params {AddressSearchHelper} -> System.TimeZone
+  saveEntry: 'IRkDiwL0vFKy3HqhAtQ+fQ', // params {CalendarHelper, CalendarEvent, Athlete}
+  deleteEntry: 'DYSFAkwqzVi122YYG4LNRg', // params {CalendarDisplayEvent, IsSingleDelete, IsAllEntries, Athlete}
+};
+
+/** Entry types the backend uses. */
+export const TYPES = ['Training', 'Overnight', 'Timeslot', 'Competition', 'Transit'];
+/** Types whose direct add is verified end to end. A direct Transit add saved the END address as the start too, so it is refused. */
+export const VERIFIED_ADD = new Set(['Training', 'Overnight', 'Timeslot']);
+
+const DAY_MS = 86400000;
+
+/**
+ * What this client relies on, checked against the service's own description of itself
+ * (the `metadata` and `microflows` parts of its session data) before any write.
+ */
+const REQUIRED_ATTRIBUTES = {
+  'Calendar.CalendarEvent': ['EventType', 'StartDate', 'EndDate', 'UntilDate', 'SelectionMode', 'IsTimeSpecified', 'StartHour', 'StartMinute', 'EndHour', 'EndMinute',
+    'TimezoneStart', 'TimezoneEnd', 'ExtraInformation', 'Calendar.CalendarEvent_TimeZone_Start', 'Calendar.CalendarEvent_TimeZone_End',
+    'Calendar.CalendarEvent_AddressSearchHelper_Start', 'Calendar.CalendarEvent_AddressSearchHelper_End'],
+  'Calendar.CalendarDisplayEvent': ['EventUID', 'EventType', 'Description', 'FilterStartInt', 'StartGeoDate', 'DisplayStartHour', 'DisplayEndHour', 'StartTimezoneName'],
+  'Calendar.CalendarHelper': ['QuarterStartUTCEpoch', 'QuarterEndUTCEpoch', 'CalendarShownDate'],
+  'Calendar.Flag': ['IssueType', 'DateInt', 'EventType'],
+  'Address.AddressSearchHelper': ['IsSearchExecuted', 'SelectionType', 'City', 'Country', 'FreeSearchAddress', 'Address.AddressSearchHelper_Country',
+    'Address.AddressSearchHelper_Selected_AddressHelper', 'Address.AddressSearchHelper_AddressSnapshot_Selected',
+    'Address.AddressSearchHelper_AddressHelper_Edit', 'Address.AddressSearchHelper_Address_Selected'],
+  'Address.Address': ['Tag', 'DisplayAddress', 'IsArchived'],
+  'System.TimeZone': ['Code'],
+  'EventEngine.EventValidationResult': ['IsValid', 'OccurrenceCount'],
+  'EventEngine.Event': ['EventUID', 'Duration'],
+};
+
+/**
+ * Compare the service's self-description with what this client was written against.
+ * @returns {string[]} problems; empty means the structure is as expected
+ */
+export function structureProblems(sessionData) {
+  const problems = [];
+  const entities = new Map((sessionData?.metadata ?? []).map((e) => [e.objectType, e]));
+  for (const [type, attrs] of Object.entries(REQUIRED_ATTRIBUTES)) {
+    const entity = entities.get(type);
+    if (!entity) { problems.push(`entity ${type} is gone`); continue; }
+    for (const a of attrs) if (!(a in (entity.attributes ?? {}))) problems.push(`${type}.${a} is gone`);
+  }
+  const known = new Set(Object.values(sessionData?.microflows ?? {}).flatMap((v) => String(v).split(',')));
+  for (const [name, id] of Object.entries(OPS)) if (!known.has(id)) problems.push(`operation "${name}" (${id}) is no longer offered`);
+  return problems;
+}
+
+export class BackendError extends Error {}
+
+/** Read a value that may be in `changes` or in the object's attributes. */
+export function value(json, obj, key) {
+  const c = json.changes?.[obj.guid]?.[key];
+  if (c !== undefined) return c.value;
+  return obj.attributes?.[key]?.value;
+}
+
+const ofType = (json, type) => (json.objects ?? []).filter((o) => o.objectType === type);
+
+function flat(json, obj) {
+  const out = { _guid: obj.guid };
+  for (const k of Object.keys(obj.attributes ?? {})) out[k] = value(json, obj, k);
+  for (const k of Object.keys(json.changes?.[obj.guid] ?? {})) out[k] = json.changes[obj.guid][k].value;
+  return out;
+}
+
+/** UTC midnight of a YYYY-MM-DD date. Entry dates are sent as UTC midnights. */
+export function dayMs(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso ?? '');
+  if (!m) throw new Error(`Expected a date as YYYY-MM-DD, got "${iso}"`);
+  const ms = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  if (new Date(ms).toISOString().slice(0, 10) !== iso) throw new Error(`"${iso}" is not a real calendar date`);
+  return ms;
+}
+
+function hhmm(s) {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(s ?? '');
+  if (!m) throw new Error(`Expected a time as HH:MM (24h), got "${s}"`);
+  return [m[1], m[2]];
+}
+
+export class Client {
+  /**
+   * @param {(body: object) => Promise<{status: number, json: any}>} post sends one body to /xas/ with cookie + CSRF
+   * @param {string} athleteGuid the logged-in athlete's object id
+   * @param {object} sessionData the service's start-up response
+   */
+  constructor(post, athleteGuid, sessionData) {
+    this.post = post;
+    this.athlete = athleteGuid;
+    this.problems = structureProblems(sessionData);
+    // Ids of objects created on the client are (entity id << 48) + a counter, as the website does it.
+    const entityId = sessionData?.metadata?.find((e) => e.objectType === 'Address.AddressSearchHelper')?.entityId;
+    this.addressHelperId = entityId == null ? null : (BigInt(entityId) << 48n) + 1000n;
+  }
+
+  /** Writes are refused unless the service still looks the way this client expects. */
+  #assertStructure() {
+    if (this.problems.length) throw new BackendError(`Athlete Center has changed, so nothing was written. ${this.problems.join('; ')}`);
+  }
+
+  async call(operationId, params, state = {}) {
+    const body = { action: 'runtimeOperation', operationId, params, validationGuids: [], changes: state.changes ?? {}, objects: state.objects ?? [] };
+    if (state.options) body.options = state.options;
+    const { status, json } = await this.post(body);
+    if (status !== 200 || !json) throw new BackendError(`Backend answered ${status} for operation ${operationId}`);
+    return json;
+  }
+
+  /** Read one quarter: the one containing `iso`, or the one the service opens by default. */
+  async quarter(iso) {
+    let src = await this.call(OPS.openCalendar, {});
+    let helper = ofType(src, 'Calendar.CalendarHelper')[0];
+    if (!helper) throw new BackendError('No calendar helper in the calendar response');
+    const bounds = () => [Number(value(src, helper, 'QuarterStartUTCEpoch')), Number(value(src, helper, 'QuarterEndUTCEpoch'))];
+    let [start, end] = bounds();
+    const ms = iso ? dayMs(iso) : start;
+    if (!(ms >= start && ms <= end)) {
+      const changes = { [helper.guid]: { ...(src.changes?.[helper.guid] ?? {}), CalendarShownDate: { value: ms } } };
+      src = await this.call(OPS.switchQuarter, { CalendarHelper: { guid: helper.guid }, Athlete: { guid: this.athlete } }, { changes, objects: [helper] });
+      helper = ofType(src, 'Calendar.CalendarHelper')[0];
+      [start, end] = bounds();
+    }
+    if (!(ms >= start && ms <= end)) throw new BackendError(`Could not open the quarter containing ${iso}`);
+
+    const occurrences = ofType(src, 'Calendar.CalendarDisplayEvent')
+      .map((obj) => ({ obj, changes: src.changes?.[obj.guid] ?? {}, v: flat(src, obj) }))
+      // Defence in depth: never return rows outside the quarter we asked for.
+      .filter((o) => o.v.EventUID && Number(o.v.StartGeoDate) >= start - DAY_MS && Number(o.v.StartGeoDate) <= end + DAY_MS);
+    return {
+      start, end, helper,
+      helperChanges: src.changes?.[helper.guid] ?? {},
+      occurrences,
+      events: ofType(src, 'EventEngine.Event').map((o) => flat(src, o)).filter((e) => e.EventUID),
+      flags: ofType(src, 'Calendar.Flag').map((o) => flat(src, o)).filter((f) => f.IssueType),
+    };
+  }
+
+  /** Address book, keyed by tag. Throws on duplicate tags because writes address entries by tag. */
+  async addresses() {
+    if (this.addressBook) return this.addressBook;
+    // A list read must carry `options` (even empty); without it the service answers with status 560.
+    const json = await this.call(OPS.listAddresses, { Athlete: { guid: this.athlete } }, { options: {} });
+    const byTag = new Map();
+    for (const obj of ofType(json, 'Address.Address')) {
+      const a = flat(json, obj);
+      if (a.IsArchived) continue;
+      if (byTag.has(a.Tag)) throw new BackendError(`Two addresses share the tag "${a.Tag}"; rename one in the address book`);
+      byTag.set(a.Tag, a);
+    }
+    this.addressBook = byTag;
+    return byTag;
+  }
+
+  #newAddressHelper(addressGuid) {
+    const guid = String(this.addressHelperId++);
+    const nulls = ['Address.AddressSearchHelper_Country', 'Address.AddressSearchHelper_Selected_AddressHelper', 'City', 'FreeSearchAddress',
+      'Address.AddressSearchHelper_AddressSnapshot_Selected', 'Country', 'Address.AddressSearchHelper_AddressHelper_Edit', 'Address.AddressSearchHelper_Address_Selected'];
+    const attributes = { IsSearchExecuted: { value: false }, SelectionType: { value: 'My_Address' } };
+    for (const k of nulls) attributes[k] = { value: null };
+    return { obj: { objectType: 'Address.AddressSearchHelper', guid, attributes }, changes: { 'Address.AddressSearchHelper_Address_Selected': { value: addressGuid } } };
+  }
+
+  /**
+   * Add one entry covering every day from `from` to `until` (inclusive) at one address.
+   * @param {{type: string, addressTag: string, from: string, until?: string, start?: string, end?: string, phone?: string}} spec
+   * @returns {Promise<{occurrences: number}>} the server's own count of days created
+   */
+  async add(spec) {
+    this.#assertStructure();
+    if (!VERIFIED_ADD.has(spec.type)) throw new Error(`Direct add is not verified for type "${spec.type}"`);
+    const timed = spec.type !== 'Training';
+    if (timed !== Boolean(spec.start && spec.end)) throw new Error(`${spec.type} entries ${timed ? 'need' : 'do not take'} --start and --end`);
+    const fromMs = dayMs(spec.from);
+    const untilMs = dayMs(spec.until ?? spec.from);
+    if (untilMs < fromMs) throw new Error('--until is before --from');
+
+    const address = (await this.addresses()).get(spec.addressTag);
+    if (!address) throw new Error(`No address tagged "${spec.addressTag}" in the address book`);
+    const q = await this.quarter(spec.from);
+    if (untilMs > q.end) throw new Error('An entry cannot span two quarters; split it at the quarter boundary');
+
+    const draftJson = await this.call(OPS.newEntry,
+      { ENUM_EventType: { value: spec.type }, CalendarHelper_CurrentContext: { guid: q.helper.guid }, Athlete: { guid: this.athlete } },
+      { changes: { [q.helper.guid]: q.helperChanges }, objects: [q.helper] });
+    const draft = ofType(draftJson, 'Calendar.CalendarEvent')[0];
+    const helper = ofType(draftJson, 'Calendar.CalendarHelper')[0];
+    if (!draft || !helper) throw new BackendError('The backend did not return a draft entry');
+
+    const ah = this.#newAddressHelper(address._guid);
+    const tzJson = await this.call(OPS.addressTimeZone, { AddressSearchHelper: { guid: ah.obj.guid } }, { changes: { [ah.obj.guid]: ah.changes }, objects: [ah.obj] });
+    const tz = ofType(tzJson, 'System.TimeZone')[0];
+    if (!tz) throw new BackendError(`No time zone returned for address "${spec.addressTag}"`);
+    const tzCode = tz.attributes.Code.value;
+
+    const set = {
+      TimezoneStart: tzCode, TimezoneEnd: tzCode,
+      'Calendar.CalendarEvent_TimeZone_Start': tz.guid, 'Calendar.CalendarEvent_TimeZone_End': tz.guid,
+      'Calendar.CalendarEvent_AddressSearchHelper_Start': ah.obj.guid, 'Calendar.CalendarEvent_AddressSearchHelper_End': ah.obj.guid,
+      StartDate: fromMs, EndDate: fromMs,
+      UntilDate: untilMs + DAY_MS - 1000, // last second of the final day, as the website sends it for ranges
+      SelectionMode: 'FT', // "From - To"
+    };
+    if (timed) {
+      const [sh, sm] = hhmm(spec.start);
+      const [eh, em] = hhmm(spec.end);
+      Object.assign(set, { IsTimeSpecified: true, StartHour: sh, StartMinute: sm, EndHour: eh, EndMinute: em });
+    }
+    if (spec.phone) set.ExtraInformation = spec.phone; // "Phone number for this entry"
+    const draftChanges = { ...(draftJson.changes?.[draft.guid] ?? {}) };
+    for (const [k, v] of Object.entries(set)) draftChanges[k] = { value: v };
+
+    const saved = await this.call(OPS.saveEntry,
+      { CalendarHelper: { guid: helper.guid }, CalendarEvent: { guid: draft.guid }, Athlete: { guid: this.athlete } },
+      { changes: { [draft.guid]: draftChanges, [helper.guid]: draftJson.changes?.[helper.guid] ?? {}, [ah.obj.guid]: ah.changes }, objects: [draft, helper, ah.obj] });
+    if (saved.datavalidation?.length) {
+      const msgs = saved.datavalidation.flatMap((d) => d.errorFields ?? []).map((f) => `${f.name}: ${f.message}`);
+      throw new BackendError(`The backend rejected the entry: ${msgs.join('; ')}`);
+    }
+    const result = ofType(saved, 'EventEngine.EventValidationResult').map((o) => flat(saved, o))[0];
+    if (!result || result.IsValid !== true) throw new BackendError('The backend did not confirm the entry as valid; treat it as NOT saved and re-read');
+    const expected = Math.round((untilMs - fromMs) / DAY_MS) + 1;
+    const occurrences = Number(result.OccurrenceCount);
+    if (occurrences !== expected) throw new BackendError(`Saved, but the backend created ${occurrences} day(s) where ${expected} were intended; re-read and correct`);
+    return { occurrences };
+  }
+
+  /**
+   * Delete by exact match. Refuses unless exactly one occurrence matches type + name + date.
+   * @param {{type: string, name: string, date: string, scope: 'this'|'all'}} spec
+   *   `date` is the day the entry is listed under (for overnights: the evening it starts).
+   *   scope 'this' removes that day only; 'all' removes the whole series. ("this and future" is unverified.)
+   */
+  async delete(spec) {
+    this.#assertStructure();
+    if (spec.scope !== 'this' && spec.scope !== 'all') throw new Error('scope must be "this" or "all"');
+    dayMs(spec.date); // validates the date
+    const dateInt = spec.date.replaceAll('-', '');
+    const q = await this.quarter(spec.date);
+    const matches = q.occurrences.filter((o) => o.v.EventType === spec.type && o.v.Description === spec.name && o.v.FilterStartInt === dateInt);
+    if (matches.length !== 1) throw new Error(`Refusing to delete: ${matches.length} entries match ${spec.type} "${spec.name}" on ${spec.date} (need exactly 1)`);
+    const o = matches[0];
+    const json = await this.call(OPS.deleteEntry,
+      { CalendarDisplayEvent: { guid: o.obj.guid }, IsSingleDelete: { value: spec.scope === 'this' }, IsAllEntries: { value: spec.scope === 'all' }, Athlete: { guid: this.athlete } },
+      { changes: { [o.obj.guid]: o.changes, [q.helper.guid]: q.helperChanges }, objects: [o.obj, q.helper] });
+    if (json.datavalidation?.length) throw new BackendError('The backend rejected the delete');
+    const after = await this.quarter(spec.date);
+    const still = after.occurrences.some((x) => x.v.EventType === spec.type && x.v.Description === spec.name && x.v.FilterStartInt === dateInt);
+    if (still) throw new BackendError('Delete was accepted but the entry is still there; nothing more was attempted');
+    return { deleted: true };
+  }
+}
