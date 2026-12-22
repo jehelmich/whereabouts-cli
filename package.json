@@ -1,17 +1,37 @@
 {
   "name": "whereabouts-cli",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Unofficial command-line helper for filing anti-doping whereabouts in WADA Athlete Center. Never submits a quarter.",
   "type": "module",
   "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/jehelmich/whereabouts-cli.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jehelmich/whereabouts-cli.git"
+  },
   "homepage": "https://github.com/jehelmich/whereabouts-cli#readme",
   "bugs": "https://github.com/jehelmich/whereabouts-cli/issues",
-  "keywords": ["whereabouts", "anti-doping", "wada", "adams", "athlete-center", "cli"],
-  "bin": { "whereabouts": "src/cli.js" },
-  "files": ["src"],
-  "engines": { "node": ">=20" },
-  "os": ["darwin", "linux", "win32"],
+  "keywords": [
+    "whereabouts",
+    "anti-doping",
+    "wada",
+    "adams",
+    "athlete-center",
+    "cli"
+  ],
+  "bin": {
+    "whereabouts": "src/cli.js"
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
   "scripts": {
     "test": "node --test"
   },
