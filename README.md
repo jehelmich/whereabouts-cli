@@ -1,0 +1,196 @@
+# whereabouts-cli
+
+A small command-line interface to WADA's Athlete Center, built to be driven by a
+program or an LLM agent on an athlete's behalf. It does two things: it returns the
+athlete's whereabouts and address book as JSON, and it carries out a JSON plan of
+changes. There is no browser involved after login.
+
+Unofficial; not affiliated with or endorsed by WADA or any anti-doping organisation.
+The athlete remains responsible for the accuracy of their whereabouts and for the
+service's terms of use.
+
+## Contract
+
+Read this section if you are an agent using the tool.
+
+- Every command prints **one JSON document on stdout** with `"ok": true|false`, and sets
+  an exit code: `0` ok, `1` failed, `2` plan or arguments rejected, `3` not logged in.
+- **You cannot log in.** On exit code `3`, ask the person to run `whereabouts login`.
+- **You cannot submit a quarter.** The tool has no such command. After changes, tell the
+  person to review and submit on the website.
+- **`apply` changes nothing unless `--yes` is given.** Run it without `--yes` first, show
+  the person the step descriptions, and add `--yes` only once they agree.
+- Entries are addressed by `type`, `name` and a `date`, never by an id.
+- After any `apply --yes`, take a new snapshot before planning further changes.
+
+### 1. Read
+
+```bash
+whereabouts snapshot --date 2027-01-15
+```
+
+Returns the calendar quarter containing the date. `--out FILE` also saves it (readable
+by the owner only); `--days` adds one row per entry per day.
+
+```json
+{
+  "ok": true,
+  "fetchedAt": "2026-12-22T11:00:00.000Z",
+  "quarter": { "from": "2027-01-01", "until": "2027-03-31" },
+  "addresses": [
+    { "tag": "Home", "address": "1 Example Street, Town" },
+    { "tag": "Club", "address": "2 River Road, Town" }
+  ],
+  "entries": [
+    { "type": "overnight", "name": "Home", "from": "2027-01-09", "until": "2027-01-31", "days": 23,
+      "start": "23:00", "end": "05:00", "timezone": "Europe/Berlin", "missingDates": [] },
+    { "type": "training", "name": "Club", "from": "2027-01-10", "until": "2027-01-31", "days": 22,
+      "start": null, "end": null, "timezone": null, "missingDates": [] }
+  ],
+  "issues": [ { "date": "20270105", "issue": "MISS", "type": "Overnight" } ]
+}
+```
+
+- `addresses[].tag` is what a plan's `address` refers to. An entry's `name` is the tag of
+  its address (for travel: `"Start / End"`).
+- `entries` are the entries as the service stores them: a single day or a series over a
+  range. `missingDates` are days removed from inside a series.
+- `type` is `training` (all day), `overnight`, `timeslot` (the 60-minute testing slot),
+  `travel` or `competition`.
+- An `overnight` on a date is the night that **starts** that evening.
+- `start` and `end` are local times at the address.
+- `issues` are days the service flags: `MISS` missing, `OVLP` overlap, `INCP` incomplete,
+  `DUPL` duplicate. A complete day has an overnight, a timeslot and a training entry.
+
+### 2. Change
+
+A plan is a list of steps. `whereabouts schema` prints its JSON Schema.
+
+```json
+[
+  { "action": "delete", "type": "overnight", "name": "Flat", "date": "2027-01-10", "scope": "all" },
+  { "action": "add", "type": "overnight", "address": "Home", "from": "2027-01-09", "until": "2027-01-31",
+    "start": "23:00", "end": "05:00", "phone": "+00 000 000" },
+  { "action": "add", "type": "timeslot", "address": "Home", "from": "2027-01-10", "until": "2027-01-31",
+    "start": "07:00", "end": "08:00" },
+  { "action": "add", "type": "training", "address": "Club", "from": "2027-01-10", "until": "2027-01-31" }
+]
+```
+
+```bash
+whereabouts apply plan.json
+```
+
+```bash
+whereabouts apply plan.json --yes
+```
+
+Use `-` in place of the file to pass the plan on stdin.
+
+**add**: `type` is `training`, `overnight` or `timeslot`. `until` is inclusive and
+defaults to `from`. `overnight` and `timeslot` need `start` and `end`; `training` takes
+neither. An entry cannot cross a calendar quarter; split it.
+
+**delete**: `date` is any date the entry is listed on. `scope: "all"` removes the whole
+entry; `scope: "this"` removes that one day and leaves the rest. Exactly one entry must
+match `type`, `name` and `date`.
+
+Without `--yes` the plan is checked against the account and each step comes back
+`ready` or `blocked` with a reason. With `--yes` steps run in order:
+
+```json
+{
+  "ok": false, "applied": true, "submitted": false,
+  "error": { "code": "failed", "message": "A step failed; later steps were not attempted. Take a new snapshot before retrying." },
+  "steps": [
+    { "step": 1, "description": "delete overnight \"Flat\" on 2027-01-10 (the whole entry)", "status": "done" },
+    { "step": 2, "description": "add overnight at \"Home\", 2027-01-09 to 2027-01-31, 23:00-05:00", "status": "failed", "error": "…" },
+    { "step": 3, "description": "…", "status": "not_attempted" }
+  ]
+}
+```
+
+Things to know when planning:
+
+- **There is no edit.** To change an entry, delete it and add its replacement.
+- **Deletes are checked against the account as it is before the plan runs**, so one plan
+  cannot delete an entry that the same plan adds.
+- **The tool does not merge, split or de-duplicate.** Each `add` creates exactly the entry
+  asked for; overlaps show up as `issues` in the next snapshot. Choosing ranges is up to
+  the caller. One entry per stay is easiest to maintain; `scope: "this"` leaves a hole
+  in a series.
+- **Not supported:** adding `travel` or `competition` entries, and adding addresses. These
+  are done on the website; they can be read and deleted here.
+- Each step takes one to three seconds.
+
+Error codes: `not_logged_in`, `invalid_plan` (shape; has `problems`), `plan_blocked`
+(does not fit the account; see `steps`), `service_changed`, `failed`, `usage`.
+
+### 3. Session
+
+```bash
+whereabouts status
+```
+
+```json
+{ "ok": true, "loggedIn": true, "loggedInAt": "2026-12-22T10:36:10.758Z", "writesAllowed": true, "serviceChanges": [] }
+```
+
+`writesAllowed: false` means Athlete Center has changed since this tool was written.
+Reads may still work; `apply --yes` is refused until the tool is updated.
+
+## Install (macOS)
+
+```bash
+npm install
+```
+
+```bash
+npx playwright install chromium
+```
+
+```bash
+npm link
+```
+
+```bash
+whereabouts login
+```
+
+A window opens and the person logs in with password and authenticator code. The tool
+types nothing; it copies the resulting session cookie into the macOS Keychain and closes
+the window. How long a session lasts is not yet known; when it ends, commands exit with
+code `3`.
+
+## Safeguards
+
+- No code path submits a quarter.
+- No password or authenticator code is read or stored.
+- The session cookie is sent to one fixed host over HTTPS and nowhere else.
+- Before writing, the tool compares the service's description of its own data and
+  operations with what it was written against, and refuses to write on a difference.
+- A delete needs exactly one match and is confirmed by reading again.
+- An add is reported `done` only if the service confirms the expected number of days.
+
+## Also
+
+`whereabouts export -o file.ics --date D` writes the quarter as a calendar file (one
+event per day, no coordinates, readable by the owner only).
+
+## Code
+
+| File | Job |
+|---|---|
+| `src/cli.js` | Commands, JSON output, exit codes |
+| `src/model.js` | Pure functions: entries, plan schema, plan checks |
+| `src/client.js` | The service operations and the structure check; notes on what was observed |
+| `src/transport.js` | HTTPS to the fixed host; cookies; ended-session detection |
+| `src/keychain.js` | Session storage in the macOS Keychain |
+| `src/login.js` | The login window (temporary profile, discarded on close) |
+| `src/ics.js` | Calendar export |
+
+```bash
+npm test
+```
+
+Tests use an invented stand-in for the service; no login, no personal data.
