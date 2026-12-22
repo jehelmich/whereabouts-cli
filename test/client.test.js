@@ -1,0 +1,94 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Client, OPS, dayMs, structureProblems } from '../src/client.js';
+import { fakeBackend, sessionData } from './fake-backend.js';
+
+const DAY = 86400000;
+const client = (backend, data = sessionData()) => new Client(backend.post, '1', data);
+
+test('dayMs accepts real dates only', () => {
+  assert.equal(dayMs('2027-01-09'), Date.UTC(2027, 0, 9));
+  assert.throws(() => dayMs('2027-02-30'), /not a real calendar date/);
+  assert.throws(() => dayMs('09.01.2027'), /YYYY-MM-DD/);
+});
+
+test('structure check passes on the known shape and names what changed', () => {
+  assert.deepEqual(structureProblems(sessionData()), []);
+  assert.match(structureProblems(sessionData({ dropOperation: OPS.saveEntry })).join(), /saveEntry/);
+  assert.match(structureProblems(sessionData({ dropAttribute: 'UntilDate' })).join(), /CalendarEvent\.UntilDate/);
+});
+
+test('no write is sent when the service has changed', async () => {
+  const b = fakeBackend();
+  const c = client(b, sessionData({ dropOperation: OPS.deleteEntry }));
+  await assert.rejects(c.add({ type: 'Training', addressTag: 'Club', from: '2027-01-10' }), /has changed, so nothing was written/);
+  await assert.rejects(c.delete({ type: 'Training', name: 'Club', date: '2027-01-10', scope: 'this' }), /has changed/);
+  assert.equal(b.state.calls.length, 0);
+});
+
+test('add sends a range and trusts only the count the service reports', async () => {
+  const b = fakeBackend();
+  const r = await client(b).add({ type: 'Overnight', addressTag: 'Home', from: '2027-01-09', until: '2027-01-31', start: '23:00', end: '05:00', phone: '+100' });
+  assert.equal(r.occurrences, 23);
+  const save = b.state.calls.find((x) => x.operationId === OPS.saveEntry);
+  const draft = save.changes[save.params.CalendarEvent.guid];
+  assert.equal(draft.StartDate.value, Date.UTC(2027, 0, 9));
+  assert.equal(draft.UntilDate.value, Date.UTC(2027, 0, 31) + DAY - 1000);
+  assert.equal(draft.SelectionMode.value, 'FT');
+  assert.deepEqual([draft.StartHour.value, draft.EndHour.value, draft.ExtraInformation.value], ['23', '05', '+100']);
+  assert.equal(draft.TimezoneStart.value, 'Europe/Berlin');
+  // The address helper created on the client is sent along, pointing at the chosen address.
+  const helperGuid = draft['Calendar.CalendarEvent_AddressSearchHelper_Start'].value;
+  assert.equal(BigInt(helperGuid) >> 48n, 433n);
+  assert.equal(save.changes[helperGuid]['Address.AddressSearchHelper_Address_Selected'].value, '900');
+  assert.ok(save.objects.some((x) => x.guid === helperGuid));
+});
+
+test('add refuses bad input before any write', async () => {
+  const b = fakeBackend();
+  const c = client(b);
+  await assert.rejects(c.add({ type: 'Training', addressTag: 'Nowhere', from: '2027-01-10' }), /No address tagged "Nowhere"/);
+  await assert.rejects(c.add({ type: 'Overnight', addressTag: 'Home', from: '2027-01-10' }), /need --start and --end/);
+  await assert.rejects(c.add({ type: 'Training', addressTag: 'Club', from: '2027-03-30', until: '2027-04-02' }), /cannot span two quarters/);
+  await assert.rejects(c.add({ type: 'Transit', addressTag: 'Home', from: '2027-01-09', start: '15:30', end: '22:00' }), /not verified/);
+  assert.equal(b.state.calls.filter((x) => x.operationId === OPS.saveEntry).length, 0);
+});
+
+test('a rejected save is reported as not saved', async () => {
+  const b = fakeBackend({ rejectSave: true });
+  await assert.rejects(client(b).add({ type: 'Training', addressTag: 'Club', from: '2027-01-10' }), /rejected the entry: StartDate: Please enter a valid start date/);
+});
+
+test('delete needs exactly one match and verifies by reading again', async () => {
+  const b = fakeBackend();
+  const c = client(b);
+  for (let d = 10; d <= 12; d++) b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, d));
+  await assert.rejects(c.delete({ type: 'Training', name: 'Club', date: '2027-01-20', scope: 'this' }), /0 entries match/);
+  b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, 10)); // a duplicate on the same day
+  await assert.rejects(c.delete({ type: 'Training', name: 'Club', date: '2027-01-10', scope: 'this' }), /2 entries match/);
+  assert.equal(b.state.calls.filter((x) => x.operationId === OPS.deleteEntry).length, 0);
+
+  await c.delete({ type: 'Training', name: 'Club', date: '2027-01-11', scope: 'this' });
+  assert.equal(b.state.occurrences.length, 3);
+  const sent = b.state.calls.find((x) => x.operationId === OPS.deleteEntry).params;
+  assert.deepEqual([sent.IsSingleDelete.value, sent.IsAllEntries.value], [true, false]);
+});
+
+test('delete with scope all removes the series; an ignored delete is reported', async () => {
+  const b = fakeBackend();
+  for (let d = 10; d <= 12; d++) b.addOccurrence('Timeslot', 'Home', Date.UTC(2027, 0, d, 6), '07:00', '08:00');
+  await client(b).delete({ type: 'Timeslot', name: 'Home', date: '2027-01-10', scope: 'all' });
+  assert.equal(b.state.occurrences.length, 0);
+
+  const stuck = fakeBackend({ deleteDoesNothing: true });
+  stuck.addOccurrence('Training', 'Club', Date.UTC(2027, 0, 10));
+  await assert.rejects(client(stuck).delete({ type: 'Training', name: 'Club', date: '2027-01-10', scope: 'this' }), /still there/);
+});
+
+test('rows from another quarter are never returned (the stale-read trap)', async () => {
+  const b = fakeBackend({ staleSwitch: true });
+  b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, 10));
+  const q = await client(b).quarter('2027-07-02');
+  assert.equal(q.start, b.Q3[0]);
+  assert.equal(q.occurrences.length, 0);
+});
