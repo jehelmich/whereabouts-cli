@@ -48,7 +48,7 @@ test('add refuses bad input before any write', async () => {
   const b = fakeBackend();
   const c = client(b);
   await assert.rejects(c.add({ type: 'Training', addressTag: 'Nowhere', from: '2027-01-10' }), /No address tagged "Nowhere"/);
-  await assert.rejects(c.add({ type: 'Overnight', addressTag: 'Home', from: '2027-01-10' }), /need --start and --end/);
+  await assert.rejects(c.add({ type: 'Overnight', addressTag: 'Home', from: '2027-01-10' }), /need start and end/);
   await assert.rejects(c.add({ type: 'Training', addressTag: 'Club', from: '2027-03-30', until: '2027-04-02' }), /cannot span two quarters/);
   await assert.rejects(c.add({ type: 'Transit', addressTag: 'Home', from: '2027-01-09', start: '15:30', end: '22:00' }), /not verified/);
   assert.equal(b.state.calls.filter((x) => x.operationId === OPS.saveEntry).length, 0);

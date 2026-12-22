@@ -31,7 +31,7 @@ export function fold(line) {
 export function toICS(days, now) {
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//whereabouts-cli//EN', 'CALSCALE:GREGORIAN'];
   for (const d of days) {
-    lines.push('BEGIN:VEVENT', `UID:${compact(d.date)}-${d.type}-${encodeURIComponent(d.name)}@whereabouts-cli`, `DTSTAMP:${utc(now)}`);
+    lines.push('BEGIN:VEVENT', `UID:${compact(d.date)}-${d.type}-${(d.start ?? 'allday').replace(':', '')}-${encodeURIComponent(d.name)}@whereabouts-cli`, `DTSTAMP:${utc(now)}`);
     if (d.start) {
       const begin = new Date(d.startUtc);
       lines.push(`DTSTART:${utc(begin)}`);

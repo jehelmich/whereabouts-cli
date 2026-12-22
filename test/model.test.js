@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toDays, toEntries, checkPlan, quartersNeeded, preflight, describeStep, quarterKey, PLAN_SCHEMA } from '../src/model.js';
+import { toDays, toEntries, toIssues, checkPlan, quartersNeeded, preflight, describeStep, quarterKey, PLAN_SCHEMA } from '../src/model.js';
 import { toICS, fold } from '../src/ics.js';
 
 const occ = (type, name, y, m, d, start, end) => ({ v: { EventUID: `${type}-${name}`, EventType: type, Description: name, FilterStartInt: `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`, StartGeoDate: Date.UTC(y, m - 1, d, start ? 22 : 0), DisplayStartHour: start ?? '00:00', DisplayEndHour: end ?? '00:00', StartTimezoneName: 'Europe/Berlin' } });
 const quarter = {
-  events: [{ EventUID: 'Overnight-Home', Duration: '360' }],
+  events: [{ EventUID: 'Overnight-Home', Duration: '360', TimezoneStart: 'Europe/London' }],
+  flags: [{ IssueType: 'MISS', DateInt: '20270105', EventType: 'Overnight' }, { IssueType: 'MISS', DateInt: '-1', EventType: 'Competition' }],
   occurrences: [occ('Overnight', 'Home', 2027, 1, 31, '23:00', '05:00'), occ('Overnight', 'Home', 2027, 2, 1, '23:00', '05:00'), occ('Training', 'Club', 2027, 2, 1), occ('Overnight', 'Home', 2027, 2, 3, '23:00', '05:00')],
 };
 
@@ -13,6 +14,18 @@ test('entries follow the service\'s own series and report removed days', () => {
   const entries = toEntries(quarter);
   assert.deepEqual(entries.map((e) => [e.type, e.from, e.until, e.days, e.missingDates]), [['overnight', '2027-01-31', '2027-02-03', 3, ['2027-02-02']], ['training', '2027-02-01', '2027-02-01', 1, []]]);
   assert.equal(entries[1].start, null); // training is all-day
+});
+
+test('times carry the entry\'s own time zone; issues use ISO dates', () => {
+  const days = toDays(quarter);
+  assert.equal(days.find((d) => d.type === 'overnight').timezone, 'Europe/London'); // from the stored entry, not the display row
+  assert.equal(days.find((d) => d.type === 'training').timezone, null);
+  assert.deepEqual(toIssues(quarter), [{ date: '2027-01-05', issue: 'MISS', type: 'overnight' }, { date: null, issue: 'MISS', type: 'competition' }]);
+});
+
+test('a misspelt field is rejected, not ignored', () => {
+  const { problems } = checkPlan([{ action: 'add', type: 'training', address: 'Club', from: '2027-01-10', untill: '2027-01-31' }]);
+  assert.deepEqual(problems, ['Step 1: unknown field "untill"']);
 });
 
 test('quarters', () => {

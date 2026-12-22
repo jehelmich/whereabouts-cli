@@ -5,7 +5,8 @@ import { parseArgs } from 'node:util';
 import fs from 'node:fs';
 import * as keychain from './keychain.js';
 import { connect, SessionExpired } from './transport.js';
-import { toDays, toEntries, checkPlan, quartersNeeded, preflight, describeStep, PLAN_SCHEMA } from './model.js';
+import { toDays, toEntries, toIssues, PLAN_SCHEMA } from './model.js';
+import { runPlan } from './apply.js';
 import { toICS } from './ics.js';
 
 const HELP = `whereabouts: read and change WADA Athlete Center whereabouts. Output is always JSON.
@@ -48,7 +49,7 @@ async function snapshot(client, date, withDays) {
     quarter: { from: isoDay(quarter.start), until: isoDay(quarter.end) },
     addresses: [...book.values()].map((a) => ({ tag: a.Tag, address: a.DisplayAddress })),
     entries: toEntries(quarter),
-    issues: quarter.flags.map((f) => ({ date: String(f.DateInt), issue: f.IssueType, type: f.EventType })).sort((a, b) => a.date.localeCompare(b.date)),
+    issues: toIssues(quarter),
   };
   if (withDays) doc.days = toDays(quarter).map(({ startUtc, minutes, ...d }) => d);
   return doc;
@@ -57,34 +58,9 @@ async function snapshot(client, date, withDays) {
 async function apply(planText, execute) {
   let plan;
   try { plan = JSON.parse(planText); } catch (e) { return fail('invalid_plan', `The plan is not valid JSON: ${e.message}`); }
-  const { steps, problems } = checkPlan(plan);
-  if (problems.length) return fail('invalid_plan', 'The plan was rejected; nothing was changed.', { problems });
-
-  const { client } = await open();
-  if (client.problems.length) return fail('service_changed', 'Athlete Center has changed; writes are blocked until this tool is updated.', { problems: client.problems });
-  const tags = new Set((await client.addresses()).keys());
-  const days = [];
-  for (const date of quartersNeeded(steps)) days.push(...toDays(await client.quarter(date)));
-  const blocked = preflight(steps, tags, days);
-  const report = steps.map((s, i) => ({ step: i + 1, description: describeStep(s), status: blocked[i] ? 'blocked' : 'ready', ...(blocked[i] ? { error: blocked[i] } : {}) }));
-  if (blocked.some(Boolean)) { emit({ ok: false, applied: false, error: { code: 'plan_blocked', message: 'The plan does not fit the account as it is now; nothing was changed.' }, steps: report }); return EXIT.rejected; }
-  if (!execute) { emit({ ok: true, applied: false, message: 'Plan is valid. Nothing was changed. Re-run with --yes to carry it out.', steps: report }); return EXIT.ok; }
-
-  let failed = false;
-  for (const [i, step] of steps.entries()) {
-    if (failed) { report[i].status = 'not_attempted'; continue; }
-    try {
-      const result = step.action === 'add' ? await client.add(step) : await client.delete(step);
-      report[i].status = 'done';
-      if (result.occurrences) report[i].days = result.occurrences;
-    } catch (e) {
-      failed = true;
-      report[i].status = 'failed';
-      report[i].error = e.message;
-    }
-  }
-  emit({ ok: !failed, applied: true, submitted: false, ...(failed ? { error: { code: 'failed', message: 'A step failed; later steps were not attempted. Take a new snapshot before retrying.' } } : {}), steps: report });
-  return failed ? EXIT.failed : EXIT.ok;
+  const { outcome, doc } = await runPlan((await open()).client, plan, execute);
+  emit(doc);
+  return EXIT[outcome];
 }
 
 async function main() {

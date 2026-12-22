@@ -28,8 +28,9 @@ export async function loginInWindow(log = console.error) {
       const cookies = await context.cookies(ORIGIN);
       const header = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
       if (!header) continue;
-      // Proof of login is that the service itself accepts the cookie.
-      if (await connect(header).then(() => true, () => false)) return header;
+      // Proof of login is that the service itself accepts the cookie. Return the cookies as that call left them.
+      const session = await connect(header).catch(() => null);
+      if (session) return session.cookieHeader();
     }
     throw new Error('Not logged in after 10 minutes; giving up.');
   } finally {

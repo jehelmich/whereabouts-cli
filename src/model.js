@@ -13,7 +13,8 @@ const DAY_MS = 86400000;
 /** Calendar quarter of a date, e.g. "2027-Q1". Entries cannot cross a quarter. */
 export const quarterKey = (iso) => `${iso.slice(0, 4)}-Q${Math.ceil(Number(iso.slice(5, 7)) / 3)}`;
 
-function toDay(v, minutes) {
+function toDay(v, masters) {
+  const master = masters.get(v.EventUID);
   const timed = v.EventType !== 'Training';
   return {
     date: isoDate(String(v.FilterStartInt)),
@@ -21,9 +22,9 @@ function toDay(v, minutes) {
     name: v.Description,
     start: timed ? v.DisplayStartHour : null,
     end: timed ? v.DisplayEndHour : null,
-    timezone: timed ? (v.StartTimezoneName ?? null) : null,
+    timezone: timed ? (master?.TimezoneStart ?? v.StartTimezoneName ?? null) : null,
     startUtc: new Date(Number(v.StartGeoDate)).toISOString(),
-    minutes: minutes.get(v.EventUID) ?? null,
+    minutes: master ? Number(master.Duration) : null,
   };
 }
 
@@ -34,8 +35,8 @@ const byDateTypeName = (a, b) => a.date.localeCompare(b.date) || a.type.localeCo
  * `date` is the day the service lists the entry under; for an overnight that is the evening it starts.
  */
 export function toDays(quarter) {
-  const minutes = new Map(quarter.events.map((e) => [e.EventUID, Number(e.Duration)]));
-  return quarter.occurrences.map(({ v }) => toDay(v, minutes)).sort(byDateTypeName);
+  const masters = new Map(quarter.events.map((e) => [e.EventUID, e]));
+  return quarter.occurrences.map(({ v }) => toDay(v, masters)).sort(byDateTypeName);
 }
 
 /**
@@ -43,11 +44,11 @@ export function toDays(quarter) {
  * `missingDates` lists days inside the range that were removed from the series.
  */
 export function toEntries(quarter) {
-  const minutes = new Map(quarter.events.map((e) => [e.EventUID, Number(e.Duration)]));
+  const masters = new Map(quarter.events.map((e) => [e.EventUID, e]));
   const groups = new Map();
   for (const { v } of quarter.occurrences) {
     if (!groups.has(v.EventUID)) groups.set(v.EventUID, []);
-    groups.get(v.EventUID).push(toDay(v, minutes));
+    groups.get(v.EventUID).push(toDay(v, masters));
   }
   return [...groups.values()].map((days) => {
     days.sort(byDateTypeName);
@@ -63,6 +64,14 @@ export function toEntries(quarter) {
   }).sort((a, b) => a.from.localeCompare(b.from) || a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
 }
 
+/** Days the service flags. `date` is null for a flag on the quarter as a whole. */
+export function toIssues(quarter) {
+  return quarter.flags
+    .map((f) => ({ date: /^\d{8}$/.test(String(f.DateInt)) ? isoDate(String(f.DateInt)) : null, issue: f.IssueType, type: PUBLIC_NAME[f.EventType] ?? f.EventType }))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+
+const ALLOWED_KEYS = { add: ['action', 'type', 'address', 'from', 'until', 'start', 'end', 'phone'], delete: ['action', 'type', 'name', 'date', 'scope'] };
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** JSON Schema of a plan, for consumers that want to validate before calling. */
@@ -119,6 +128,8 @@ export function checkPlan(plan) {
   plan.forEach((raw, i) => {
     const bad = (msg) => problems.push(`Step ${i + 1}: ${msg}`);
     const date = (v, name) => { try { dayMs(v); return true; } catch (e) { bad(`${name}: ${e.message}`); return false; } };
+    // A misspelt key (say "untill") must not silently turn a range into a single day.
+    for (const key of Object.keys(raw ?? {})) if (ALLOWED_KEYS[raw.action] && !ALLOWED_KEYS[raw.action].includes(key)) bad(`unknown field "${key}"`);
     const type = TYPE_NAMES[String(raw?.type ?? '').toLowerCase()];
     if (!type) bad(`type must be one of ${Object.keys(TYPE_NAMES).join(', ')}`);
     if (raw?.action === 'add') {

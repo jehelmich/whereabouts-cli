@@ -1,8 +1,7 @@
 // Direct client for Athlete Center's backend endpoint (POST /xas/).
 //
-// Everything in this file was established against the live service on
-// 2026-12-22 and is recorded here exactly as observed. Nothing is guessed:
-// where a behaviour is unverified it is refused, not attempted.
+// Everything in this file was established against the live service on 2026-12-22.
+// Behaviour that was not verified is refused, not attempted.
 //
 // How the backend works (observed):
 //  - One endpoint, POST /xas/, JSON body {action:"runtimeOperation", operationId, params, changes, objects}.
@@ -16,10 +15,11 @@
 //  - The calendar helper object is tied to ONE quarter. Dates outside it are rejected
 //    ("Please enter a valid start date"). Switch quarter with OPS.switchQuarter first.
 //  - After a quarter switch the occurrences for that quarter are in the switch response itself.
-//    OPS.filterOccurrences returns whatever the server last computed for that helper and must NOT
-//    be used to read a quarter (it returned the previous quarter's rows in testing).
+//    The website's separate "filter occurrences" operation returned the previous quarter's rows
+//    in testing and is deliberately not used here.
+//  - Times shown on an occurrence (DisplayStartHour/DisplayEndHour) are local to the entry's address.
 
-/** Operation ids as deployed on 2026-12-22. `selfCheck` must pass before any write. */
+/** Operation ids as deployed on 2026-12-22. `structureProblems` must find nothing before any write. */
 export const OPS = {
   openCalendar: 'mGTrAMcW+l+FcLQnvrtXqw', // params {} -> CalendarHelper, Events, DisplayEvents, Flags (current quarter)
   switchQuarter: 'TUJ+ZKvNdlmuLM4iG4LPSw', // params {CalendarHelper, Athlete}; set CalendarShownDate on the helper first
@@ -30,9 +30,7 @@ export const OPS = {
   deleteEntry: 'DYSFAkwqzVi122YYG4LNRg', // params {CalendarDisplayEvent, IsSingleDelete, IsAllEntries, Athlete}
 };
 
-/** Entry types the backend uses. */
-export const TYPES = ['Training', 'Overnight', 'Timeslot', 'Competition', 'Transit'];
-/** Types whose direct add is verified end to end. A direct Transit add saved the END address as the start too, so it is refused. */
+/** Entry types (backend names) whose add is verified end to end. A Transit add saved the end address as the start too, so it is refused. */
 export const VERIFIED_ADD = new Set(['Training', 'Overnight', 'Timeslot']);
 
 const DAY_MS = 86400000;
@@ -119,7 +117,7 @@ export class Client {
     this.problems = structureProblems(sessionData);
     // Ids of objects created on the client are (entity id << 48) + a counter, as the website does it.
     const entityId = sessionData?.metadata?.find((e) => e.objectType === 'Address.AddressSearchHelper')?.entityId;
-    this.addressHelperId = entityId == null ? null : (BigInt(entityId) << 48n) + 1000n;
+    this.addressHelperId = entityId == null ? null : (BigInt(entityId) << 48n) + 1000n; // null only if the structure check already failed
   }
 
   /** Writes are refused unless the service still looks the way this client expects. */
@@ -147,6 +145,7 @@ export class Client {
       const changes = { [helper.guid]: { ...(src.changes?.[helper.guid] ?? {}), CalendarShownDate: { value: ms } } };
       src = await this.call(OPS.switchQuarter, { CalendarHelper: { guid: helper.guid }, Athlete: { guid: this.athlete } }, { changes, objects: [helper] });
       helper = ofType(src, 'Calendar.CalendarHelper')[0];
+      if (!helper) throw new BackendError('No calendar helper in the quarter-switch response');
       [start, end] = bounds();
     }
     if (!(ms >= start && ms <= end)) throw new BackendError(`Could not open the quarter containing ${iso}`);
@@ -196,12 +195,12 @@ export class Client {
    */
   async add(spec) {
     this.#assertStructure();
-    if (!VERIFIED_ADD.has(spec.type)) throw new Error(`Direct add is not verified for type "${spec.type}"`);
+    if (!VERIFIED_ADD.has(spec.type)) throw new Error(`Adding is not verified for type "${spec.type}"`);
     const timed = spec.type !== 'Training';
-    if (timed !== Boolean(spec.start && spec.end)) throw new Error(`${spec.type} entries ${timed ? 'need' : 'do not take'} --start and --end`);
+    if (timed !== Boolean(spec.start && spec.end)) throw new Error(`${spec.type} entries ${timed ? 'need' : 'do not take'} start and end`);
     const fromMs = dayMs(spec.from);
     const untilMs = dayMs(spec.until ?? spec.from);
-    if (untilMs < fromMs) throw new Error('--until is before --from');
+    if (untilMs < fromMs) throw new Error('until is before from');
 
     const address = (await this.addresses()).get(spec.addressTag);
     if (!address) throw new Error(`No address tagged "${spec.addressTag}" in the address book`);
@@ -265,7 +264,7 @@ export class Client {
     dayMs(spec.date); // validates the date
     const dateInt = spec.date.replaceAll('-', '');
     const q = await this.quarter(spec.date);
-    const matches = q.occurrences.filter((o) => o.v.EventType === spec.type && o.v.Description === spec.name && o.v.FilterStartInt === dateInt);
+    const matches = q.occurrences.filter((o) => o.v.EventType === spec.type && o.v.Description === spec.name && String(o.v.FilterStartInt) === dateInt);
     if (matches.length !== 1) throw new Error(`Refusing to delete: ${matches.length} entries match ${spec.type} "${spec.name}" on ${spec.date} (need exactly 1)`);
     const o = matches[0];
     const json = await this.call(OPS.deleteEntry,
@@ -273,7 +272,7 @@ export class Client {
       { changes: { [o.obj.guid]: o.changes, [q.helper.guid]: q.helperChanges }, objects: [o.obj, q.helper] });
     if (json.datavalidation?.length) throw new BackendError('The backend rejected the delete');
     const after = await this.quarter(spec.date);
-    const still = after.occurrences.some((x) => x.v.EventType === spec.type && x.v.Description === spec.name && x.v.FilterStartInt === dateInt);
+    const still = after.occurrences.some((x) => x.v.EventType === spec.type && x.v.Description === spec.name && String(x.v.FilterStartInt) === dateInt);
     if (still) throw new BackendError('Delete was accepted but the entry is still there; nothing more was attempted');
     return { deleted: true };
   }

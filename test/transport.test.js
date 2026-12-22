@@ -9,9 +9,8 @@ test('connect sends the cookie only to the fixed host and then uses the CSRF tok
   const seen = [];
   const reissued = ['xasid=new; Path=/; Secure; HttpOnly', 'gone=; Expires=Thu, 01 Jan 1970 00:00:00 GMT'];
   const fetchImpl = async (url, init) => { seen.push({ url, init }); return seen.length === 1 ? respond(200, sessionData(), reissued) : respond(200, { objects: [] }); };
-  const { client, keepaliveMs, cookieHeader } = await connect('S=1; xasid=old; gone=x', fetchImpl);
+  const { client, cookieHeader } = await connect('S=1; xasid=old; gone=x', fetchImpl);
   await client.addresses();
-  assert.equal(keepaliveMs, 500000);
   assert.ok(seen.every((s) => s.url === `${ORIGIN}/xas/` && s.init.redirect === 'manual'));
   // Cookies the service re-issues replace the old ones; expired ones are dropped.
   assert.equal(seen[0].init.headers.Cookie, 'S=1; xasid=old; gone=x');

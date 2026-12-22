@@ -47,7 +47,7 @@ by the owner only); `--days` adds one row per entry per day.
     { "type": "training", "name": "Club", "from": "2027-01-10", "until": "2027-01-31", "days": 22,
       "start": null, "end": null, "timezone": null, "missingDates": [] }
   ],
-  "issues": [ { "date": "20270105", "issue": "MISS", "type": "Overnight" } ]
+  "issues": [ { "date": "2027-01-05", "issue": "MISS", "type": "overnight" } ]
 }
 ```
 
@@ -60,7 +60,8 @@ by the owner only); `--days` adds one row per entry per day.
 - An `overnight` on a date is the night that **starts** that evening.
 - `start` and `end` are local times at the address.
 - `issues` are days the service flags: `MISS` missing, `OVLP` overlap, `INCP` incomplete,
-  `DUPL` duplicate. A complete day has an overnight, a timeslot and a training entry.
+  `DUPL` duplicate. `date` is `null` for a flag on the quarter as a whole. A complete day
+  has an overnight, a timeslot and a training entry.
 
 ### 2. Change
 
@@ -113,6 +114,7 @@ Without `--yes` the plan is checked against the account and each step comes back
 Things to know when planning:
 
 - **There is no edit.** To change an entry, delete it and add its replacement.
+- **Unknown fields are rejected**, so a misspelt `until` cannot silently become a single day.
 - **Deletes are checked against the account as it is before the plan runs**, so one plan
   cannot delete an entry that the same plan adds.
 - **The tool does not merge, split or de-duplicate.** Each `add` creates exactly the entry
@@ -167,6 +169,8 @@ code `3`.
 - No code path submits a quarter.
 - No password or authenticator code is read or stored.
 - The session cookie is sent to one fixed host over HTTPS and nowhere else.
+- The Keychain encrypts the session cookie at rest, but any program running as the same
+  macOS user can ask for it, as with a file only that user can read.
 - Before writing, the tool compares the service's description of its own data and
   operations with what it was written against, and refuses to write on a difference.
 - A delete needs exactly one match and is confirmed by reading again.
@@ -182,6 +186,7 @@ event per day, no coordinates, readable by the owner only).
 | File | Job |
 |---|---|
 | `src/cli.js` | Commands, JSON output, exit codes |
+| `src/apply.js` | Runs a plan: check, then carry out step by step |
 | `src/model.js` | Pure functions: entries, plan schema, plan checks |
 | `src/client.js` | The service operations and the structure check; notes on what was observed |
 | `src/transport.js` | HTTPS to the fixed host; cookies; ended-session detection |

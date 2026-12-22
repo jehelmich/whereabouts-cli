@@ -1,0 +1,42 @@
+// Carries out a plan: check its shape, check it against the account, then (only if asked) run it.
+// Takes a client and returns a result document; it does no input or output of its own.
+
+import { toDays, checkPlan, quartersNeeded, preflight, describeStep } from './model.js';
+
+/**
+ * @param {import('./client.js').Client} client
+ * @param {unknown} plan parsed JSON
+ * @param {boolean} execute false = check only, change nothing
+ * @returns {Promise<{outcome: 'ok'|'rejected'|'failed', doc: object}>}
+ */
+export async function runPlan(client, plan, execute) {
+  const rejected = (code, message, extra) => ({ outcome: 'rejected', doc: { ok: false, applied: false, error: { code, message }, ...extra } });
+
+  const { steps, problems } = checkPlan(plan);
+  if (problems.length) return rejected('invalid_plan', 'The plan was rejected; nothing was changed.', { problems });
+  if (client.problems.length) return rejected('service_changed', 'Athlete Center has changed; writes are blocked until this tool is updated.', { problems: client.problems });
+
+  const tags = new Set((await client.addresses()).keys());
+  const days = [];
+  for (const date of quartersNeeded(steps)) days.push(...toDays(await client.quarter(date)));
+  const blocked = preflight(steps, tags, days);
+  const report = steps.map((s, i) => ({ step: i + 1, description: describeStep(s), status: blocked[i] ? 'blocked' : 'ready', ...(blocked[i] ? { error: blocked[i] } : {}) }));
+  if (blocked.some(Boolean)) return rejected('plan_blocked', 'The plan does not fit the account as it is now; nothing was changed.', { steps: report });
+  if (!execute) return { outcome: 'ok', doc: { ok: true, applied: false, message: 'Plan is valid. Nothing was changed. Re-run with --yes to carry it out.', steps: report } };
+
+  let failed = false;
+  for (const [i, step] of steps.entries()) {
+    if (failed) { report[i].status = 'not_attempted'; continue; }
+    try {
+      const result = step.action === 'add' ? await client.add(step) : await client.delete(step);
+      report[i].status = 'done';
+      if (result.occurrences) report[i].days = result.occurrences;
+    } catch (e) {
+      failed = true;
+      report[i].status = 'failed';
+      report[i].error = e.message;
+    }
+  }
+  if (failed) return { outcome: 'failed', doc: { ok: false, applied: true, submitted: false, error: { code: 'failed', message: 'A step failed; later steps were not attempted. Take a new snapshot before retrying.' }, steps: report } };
+  return { outcome: 'ok', doc: { ok: true, applied: true, submitted: false, steps: report } };
+}

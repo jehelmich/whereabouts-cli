@@ -4,6 +4,7 @@
 import { Client } from './client.js';
 
 export const ORIGIN = 'https://actr.wada-ama.org';
+const REQUEST_TIMEOUT_MS = 30000;
 
 export class SessionExpired extends Error {
   constructor() { super('Not logged in (the session has ended). Run: whereabouts login'); }
@@ -13,7 +14,7 @@ export class SessionExpired extends Error {
  * Open a session from stored cookies.
  * @param {string} cookieHeader "name=value; name=value" for ORIGIN
  * @param {typeof fetch} [fetchImpl] replaceable for tests
- * @returns {Promise<{client: Client, keepaliveMs: number, cookieHeader: () => string}>}
+ * @returns {Promise<{client: Client, cookieHeader: () => string}>} cookieHeader gives the cookies as they are now
  */
 export async function connect(cookieHeader, fetchImpl = fetch) {
   let token;
@@ -25,7 +26,7 @@ export async function connect(cookieHeader, fetchImpl = fetch) {
     const headers = { 'Content-Type': 'application/json', Cookie: currentCookies() };
     if (token) headers['X-Csrf-Token'] = token;
     // redirect: 'manual' so an expired session (redirect to the login host) never carries the cookie along.
-    const res = await fetchImpl(`${ORIGIN}/xas/`, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual' });
+    const res = await fetchImpl(`${ORIGIN}/xas/`, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     if (res.status === 401 || res.status === 403 || (res.status >= 300 && res.status < 400)) throw new SessionExpired();
     for (const line of res.headers?.getSetCookie?.() ?? []) {
       const pair = line.split(';')[0];
@@ -50,5 +51,5 @@ export async function connect(cookieHeader, fetchImpl = fetch) {
   const athlete = data?.objects?.find((o) => o.objectType === 'Athlete.Athlete');
   if (status !== 200 || !data?.csrftoken || !athlete || data.user?.attributes?.IsAnonymous?.value !== false) throw new SessionExpired();
   token = data.csrftoken;
-  return { client: new Client(post, athlete.guid, data), keepaliveMs: Number(data.keepalive) || 0, cookieHeader: currentCookies };
+  return { client: new Client(post, athlete.guid, data), cookieHeader: currentCookies };
 }
