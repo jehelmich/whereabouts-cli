@@ -17,8 +17,9 @@ const HELP = `whereabouts: read and change WADA Athlete Center whereabouts. Outp
 
   whereabouts snapshot [--date D] [--days] [--out FILE]
                                        addresses, entries and issues of the quarter containing D
-  whereabouts apply PLAN.json          check a plan against the account; changes nothing
-  whereabouts apply PLAN.json --yes    check, then carry it out (use "-" to read the plan from stdin)
+  whereabouts apply PLAN               check a plan against the account; changes nothing
+  whereabouts apply PLAN --yes         check, then carry it out
+                                       PLAN is the JSON itself (one step or a list), a file, or "-" for stdin
   whereabouts schema                   JSON Schema of a plan
   whereabouts export -o FILE.ics [--date D] [--force]
 
@@ -58,6 +59,7 @@ async function snapshot(client, date, withDays) {
 async function apply(planText, execute) {
   let plan;
   try { plan = JSON.parse(planText); } catch (e) { return fail('invalid_plan', `The plan is not valid JSON: ${e.message}`); }
+  if (plan && typeof plan === 'object' && !Array.isArray(plan)) plan = [plan]; // a single step needs no list around it
   const { outcome, doc } = await runPlan((await open()).client, plan, execute);
   emit(doc);
   return EXIT[outcome];
@@ -91,8 +93,9 @@ async function main() {
       return EXIT.ok;
     }
     case 'apply': {
-      if (!file) return fail('usage', 'apply needs a plan file, or "-" to read the plan from stdin.');
-      return apply(fs.readFileSync(file === '-' ? 0 : file, 'utf8'), Boolean(o.yes));
+      if (!file) return fail('usage', 'apply needs a plan: the JSON itself, a file, or "-" to read it from stdin.');
+      const inline = /^\s*[[{]/.test(file); // JSON given directly as the argument
+      return apply(inline ? file : fs.readFileSync(file === '-' ? 0 : file, 'utf8'), Boolean(o.yes));
     }
     case 'schema':
       emit(PLAN_SCHEMA);

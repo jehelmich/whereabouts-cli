@@ -82,11 +82,16 @@ A plan is a list of steps. `whereabouts schema` prints its JSON Schema.
 whereabouts apply plan.json
 ```
 
+Pass the plan as the argument itself, as a file, or as `-` for stdin. A single step
+needs no list around it:
+
+```bash
+whereabouts apply '{"action":"add","type":"training","address":"Club","from":"2027-01-10","until":"2027-01-31"}' --yes
+```
+
 ```bash
 whereabouts apply plan.json --yes
 ```
-
-Use `-` in place of the file to pass the plan on stdin.
 
 **add**: `type` is `training`, `overnight`, `timeslot`, `competition` or `travel`.
 `until` is inclusive and defaults to `from`. `training` is all-day; the others need
