@@ -71,7 +71,7 @@ export function toIssues(quarter) {
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
 
-const ALLOWED_KEYS = { add: ['action', 'type', 'address', 'from', 'until', 'start', 'end', 'phone'], delete: ['action', 'type', 'name', 'date', 'scope'] };
+const ALLOWED_KEYS = { add: ['action', 'type', 'address', 'from', 'until', 'start', 'end', 'phone'], delete: ['action', 'type', 'name', 'date', 'scope'], add_address: ['action', 'tag', 'country', 'city', 'street', 'cityId', 'streetAsTyped'] };
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** JSON Schema of a plan, for consumers that want to validate before calling. */
@@ -90,13 +90,28 @@ export const PLAN_SCHEMA = {
         additionalProperties: false,
         properties: {
           action: { const: 'add' },
-          type: { enum: ['training', 'overnight', 'timeslot'], description: 'training is all-day; overnight and timeslot need start and end' },
+          type: { enum: ['training', 'overnight', 'timeslot', 'competition'], description: 'training is all-day; the others need start and end' },
           address: { type: 'string', description: 'A `tag` from the snapshot address list' },
           from: { type: 'string', format: 'date', description: 'YYYY-MM-DD. For overnight: the evening the night starts' },
           until: { type: 'string', format: 'date', description: 'Last day, inclusive. Defaults to `from`' },
           start: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'Local time at the address' },
           end: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'Local time at the address; may be on the next day' },
           phone: { type: 'string', description: 'Optional phone number for this entry' },
+        },
+      },
+      {
+        type: 'object',
+        description: 'Add an address to the address book. Later steps may use its tag.',
+        required: ['action', 'tag', 'country', 'city', 'street'],
+        additionalProperties: false,
+        properties: {
+          action: { const: 'add_address' },
+          tag: { type: 'string', description: 'Short unique label, e.g. "Home"' },
+          country: { type: 'string', description: 'English name or three-letter code, e.g. "Germany" or "DEU"' },
+          city: { type: 'string', description: 'City, town or village as the service knows it' },
+          street: { type: 'string', description: 'Street name only, without a house number' },
+          streetAsTyped: { type: 'boolean', description: 'Save the street line exactly as given instead of looking it up; for places without street names' },
+          cityId: { type: 'string', description: 'Only when the city name is ambiguous: an id from the candidates listed in the error' },
         },
       },
       {
@@ -130,6 +145,11 @@ export function checkPlan(plan) {
     const date = (v, name) => { try { dayMs(v); return true; } catch (e) { bad(`${name}: ${e.message}`); return false; } };
     // A misspelt key (say "untill") must not silently turn a range into a single day.
     for (const key of Object.keys(raw ?? {})) if (ALLOWED_KEYS[raw.action] && !ALLOWED_KEYS[raw.action].includes(key)) bad(`unknown field "${key}"`);
+    if (raw?.action === 'add_address') {
+      for (const k of ['tag', 'country', 'city', 'street']) if (typeof raw[k] !== 'string' || !raw[k].trim()) bad(`${k} is required`);
+      steps.push({ action: 'add_address', tag: raw.tag, country: raw.country, city: raw.city, street: raw.street, cityId: raw.cityId, streetAsTyped: raw.streetAsTyped === true });
+      return;
+    }
     const type = TYPE_NAMES[String(raw?.type ?? '').toLowerCase()];
     if (!type) bad(`type must be one of ${Object.keys(TYPE_NAMES).join(', ')}`);
     if (raw?.action === 'add') {
@@ -149,7 +169,7 @@ export function checkPlan(plan) {
       date(raw.date, 'date');
       if (raw.scope !== 'this' && raw.scope !== 'all') bad('scope must be "this" (that day only) or "all" (the whole entry)');
       steps.push({ action: 'delete', type, name: raw.name, date: raw.date, scope: raw.scope });
-    } else bad('action must be "add" or "delete"');
+    } else bad('action must be "add", "delete" or "add_address"');
   });
   return { steps, problems };
 }
@@ -170,8 +190,14 @@ export function quartersNeeded(steps) {
  * @returns {(string|null)[]} one problem or null per step
  */
 export function preflight(steps, addressTags, days) {
+  const tags = new Set(addressTags); // grows as the plan adds addresses, so later steps can use them
   return steps.map((s) => {
-    if (s.action === 'add') return addressTags.has(s.addressTag) ? null : `no address tagged "${s.addressTag}"; known tags: ${[...addressTags].join(', ')}`;
+    if (s.action === 'add_address') {
+      if (tags.has(s.tag)) return `an address tagged "${s.tag}" already exists`;
+      tags.add(s.tag);
+      return null;
+    }
+    if (s.action === 'add') return tags.has(s.addressTag) ? null : `no address tagged "${s.addressTag}"; known tags: ${[...tags].join(', ')}`;
     const type = PUBLIC_NAME[s.type];
     const n = days.filter((d) => d.type === type && d.name === s.name && d.date === s.date).length;
     return n === 1 ? null : `${n} entries match ${type} "${s.name}" on ${s.date}; exactly 1 is required`;
@@ -180,6 +206,7 @@ export function preflight(steps, addressTags, days) {
 
 /** One plain-language line per step. */
 export function describeStep(s) {
+  if (s.action === 'add_address') return `add address "${s.tag}": ${s.street}, ${s.city}, ${s.country}`;
   const type = PUBLIC_NAME[s.type] ?? s.type;
   if (s.action === 'add') {
     const when = s.from === s.until ? s.from : `${s.from} to ${s.until}`;

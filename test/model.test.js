@@ -47,7 +47,7 @@ test('preflight checks a plan against the account without writing', () => {
 });
 
 test('the published schema names the same actions and types the checker accepts', () => {
-  const [add, del] = PLAN_SCHEMA.items.oneOf;
+  const [add, , del] = PLAN_SCHEMA.items.oneOf;
   for (const type of add.properties.type.enum) assert.deepEqual(checkPlan([{ action: 'add', type, address: 'A', from: '2027-01-01', ...(type === 'training' ? {} : { start: '07:00', end: '08:00' }) }]).problems, []);
   for (const type of del.properties.type.enum) assert.deepEqual(checkPlan([{ action: 'delete', type, name: 'A', date: '2027-01-01', scope: 'this' }]).problems, []);
 });
@@ -65,7 +65,7 @@ test('plan check reports every problem and blocks unsupported adds', () => {
   assert.match(problems.join('\n'), /Step 3: adding travel entries is not supported/);
   assert.match(problems.join('\n'), /Step 4: date: .*not a real calendar date/);
   assert.match(problems.join('\n'), /Step 4: scope must be/);
-  assert.match(problems.join('\n'), /Step 5: .*action must be "add" or "delete"/);
+  assert.match(problems.join('\n'), /Step 5: .*action must be "add", "delete" or "add_address"/);
   assert.deepEqual(checkPlan([]).problems, ['The plan must be a non-empty list of steps.']);
 });
 

@@ -28,9 +28,10 @@ export async function runPlan(client, plan, execute) {
   for (const [i, step] of steps.entries()) {
     if (failed) { report[i].status = 'not_attempted'; continue; }
     try {
-      const result = step.action === 'add' ? await client.add(step) : await client.delete(step);
+      const result = await { add: () => client.add(step), delete: () => client.delete(step), add_address: () => client.addAddress(step) }[step.action]();
       report[i].status = 'done';
       if (result.occurrences) report[i].days = result.occurrences;
+      if (result.address) report[i].address = result.address;
     } catch (e) {
       failed = true;
       report[i].status = 'failed';

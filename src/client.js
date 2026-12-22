@@ -28,10 +28,24 @@ export const OPS = {
   addressTimeZone: 'h886TR6r6FiCtDfIxgaHvA', // params {AddressSearchHelper} -> System.TimeZone
   saveEntry: 'IRkDiwL0vFKy3HqhAtQ+fQ', // params {CalendarHelper, CalendarEvent, Athlete}
   deleteEntry: 'DYSFAkwqzVi122YYG4LNRg', // params {CalendarDisplayEvent, IsSingleDelete, IsAllEntries, Athlete}
+  // New address: every step takes params {AddressHelper, MapLocationHelper} unless noted.
+  listCountries: 'Y1B1ifXOdlO+RfFk4u0j1A', // params {}, paged through `options`; rows arrive in `partialObjects`
+  newAddress: 'bkIEYiWMt166WRWtpTLqSQ', // params {Athlete} -> AddressHelper, MapLocationHelper, SecurityMeasureHelper
+  countryChosen: 'E2L9IHsbTVaPnsWjU/ht5A', // after Tag and country are set -> time zone, country code
+  searchCity: 'U4OXrqdM91aR7IlEI0Fvgw', // after SearchTerm is set -> LocalityHelper rows
+  cityChosen: 'GFxa3Hs1oF6xaPCkCKCxOQ', // after SearchSelectedGeonameId is set -> Locality, AdministrativeArea
+  searchStreet: '6pXuuanXd12SSDaN1k9FWw', // after SearchAddressTerm is set -> AddressSearchItem rows
+  streetChosen: '+pFHxVKyj1KhsmNcM3+MWQ', // params also {AddressSearchItem} -> AddressLine1, PostalCode, coordinates
+  streetAsTyped: '6E2EnTZcRliM9JZnvByvkQ', // keeps SearchAddressTerm as AddressLine1 (the site's "keep what you typed")
+  reviewAddress: 'AWx6XPD5UF67OT57br5Uiw', // -> IsConfirmationDisplayed, FormattedAddress
+  saveAddress: 'UmBs958VvF2U/9yEBrTb1g', // -> Address.Address
 };
 
-/** Entry types (backend names) whose add is verified end to end. A Transit add saved the end address as the start too, so it is refused. */
-export const VERIFIED_ADD = new Set(['Training', 'Overnight', 'Timeslot']);
+/**
+ * Entry types (backend names) whose add is verified end to end. All use one address for start and end.
+ * A Transit add, which has two addresses, saved the end address as the start too, so it is refused.
+ */
+export const VERIFIED_ADD = new Set(['Training', 'Overnight', 'Timeslot', 'Competition']);
 
 const DAY_MS = 86400000;
 
@@ -39,7 +53,7 @@ const DAY_MS = 86400000;
  * What this client relies on, checked against the service's own description of itself
  * (the `metadata` and `microflows` parts of its session data) before any write.
  */
-const REQUIRED_ATTRIBUTES = {
+export const REQUIRED_ATTRIBUTES = {
   'Calendar.CalendarEvent': ['EventType', 'StartDate', 'EndDate', 'UntilDate', 'SelectionMode', 'IsTimeSpecified', 'StartHour', 'StartMinute', 'EndHour', 'EndMinute',
     'TimezoneStart', 'TimezoneEnd', 'ExtraInformation', 'Calendar.CalendarEvent_TimeZone_Start', 'Calendar.CalendarEvent_TimeZone_End',
     'Calendar.CalendarEvent_AddressSearchHelper_Start', 'Calendar.CalendarEvent_AddressSearchHelper_End'],
@@ -50,6 +64,12 @@ const REQUIRED_ATTRIBUTES = {
     'Address.AddressSearchHelper_Selected_AddressHelper', 'Address.AddressSearchHelper_AddressSnapshot_Selected',
     'Address.AddressSearchHelper_AddressHelper_Edit', 'Address.AddressSearchHelper_Address_Selected'],
   'Address.Address': ['Tag', 'DisplayAddress', 'IsArchived'],
+  'Address.Country': ['Name', 'ISO31661A3Code'],
+  'AddressKit.AddressHelper': ['Tag', 'AddressKit.AddressHelper_Country', 'SearchLocalityLanguage', 'SearchTerm', 'SearchSelectedGeonameId',
+    'SearchAddressLanguage', 'SearchAddressTerm', 'Locality', 'AddressLine1', 'PostalCode', 'IsConfirmationDisplayed', 'FormattedAddress'],
+  'AddressKit.MapLocationHelper': ['AddressLatitude', 'AddressLongitude'],
+  'AddressKit.LocalityHelper': ['Name', 'GeonameId', 'AdministrativeArea', 'Latitude', 'Longitude', 'Population'],
+  'AddressKit.AddressSearchItem': ['StreetName', 'Municipality', 'PostalCode', 'DistanceMeters'],
   'System.TimeZone': ['Code'],
   'EventEngine.EventValidationResult': ['IsValid', 'OccurrenceCount'],
   'EventEngine.Event': ['EventUID', 'Duration'],
@@ -68,7 +88,8 @@ export function structureProblems(sessionData) {
     for (const a of attrs) if (!(a in (entity.attributes ?? {}))) problems.push(`${type}.${a} is gone`);
   }
   const known = new Set(Object.values(sessionData?.microflows ?? {}).flatMap((v) => String(v).split(',')));
-  for (const [name, id] of Object.entries(OPS)) if (!known.has(id)) problems.push(`operation "${name}" (${id}) is no longer offered`);
+  // The country list is a plain data read and is not in the service's list of operations.
+  for (const [name, id] of Object.entries(OPS)) if (name !== 'listCountries' && !known.has(id)) problems.push(`operation "${name}" (${id}) is no longer offered`);
   return problems;
 }
 
@@ -104,6 +125,24 @@ function hhmm(s) {
   if (!m) throw new Error(`Expected a time as HH:MM (24h), got "${s}"`);
   return [m[1], m[2]];
 }
+
+/** The objects of one form, kept in step with the service: what it sent, plus what we set. */
+class Form {
+  constructor() { this.objects = new Map(); this.changes = {}; }
+  absorb(json) {
+    for (const o of json.objects ?? []) if (!this.objects.has(o.guid)) this.objects.set(o.guid, o);
+    for (const [guid, c] of Object.entries(json.changes ?? {})) this.changes[guid] = { ...this.changes[guid], ...c };
+    return json;
+  }
+  set(guid, values) {
+    this.changes[guid] = { ...this.changes[guid] };
+    for (const [k, v] of Object.entries(values)) this.changes[guid][k] = { value: v };
+  }
+  get(guid, key) { return this.changes[guid]?.[key]?.value ?? this.objects.get(guid)?.attributes?.[key]?.value; }
+  state() { return { objects: [...this.objects.values()], changes: this.changes }; }
+}
+
+const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 
 export class Client {
   /**
@@ -177,6 +216,71 @@ export class Client {
     }
     this.addressBook = byTag;
     return byTag;
+  }
+
+  /** Find a country by English name or three-letter code (e.g. "Germany" or "DEU"). */
+  async #country(wanted) {
+    for (let offset = 0; offset < 1000;) {
+      const json = await this.call(OPS.listCountries, {}, { options: { offset, amount: 100, sort: [], wantCount: false, extraXpath: '' } });
+      const rows = json.partialObjects ?? [];
+      const hit = rows.find((c) => same(c.attributes?.Name?.value, wanted) || same(c.attributes?.ISO31661A3Code?.value, wanted));
+      if (hit) return hit.guid;
+      if (!json.hasMoreItems || rows.length === 0) break;
+      offset += rows.length; // by what actually came back, in case the page size is capped
+    }
+    throw new Error(`No country "${wanted}"; use the English name or the three-letter code`);
+  }
+
+  /**
+   * Add an address to the address book, the way the website's form does: country, then a city
+   * search, then a street search within that city. Refuses when a search is ambiguous.
+   * @param {{tag: string, country: string, city: string, street: string, cityId?: string, streetAsTyped?: boolean}} spec
+   *   cityId picks one of several same-named places; streetAsTyped skips the street lookup
+   * @returns {Promise<{address: string}>} the address as the service formatted it
+   */
+  async addAddress(spec) {
+    this.#assertStructure();
+    for (const k of ['tag', 'country', 'city', 'street']) if (!spec[k]) throw new Error(`${k} is required`);
+    if ((await this.addresses()).has(spec.tag)) throw new Error(`An address tagged "${spec.tag}" already exists`);
+    const countryGuid = await this.#country(spec.country);
+
+    const form = new Form();
+    const opened = form.absorb(await this.call(OPS.newAddress, { Athlete: { guid: this.athlete } }));
+    const helper = ofType(opened, 'AddressKit.AddressHelper')[0];
+    const map = ofType(opened, 'AddressKit.MapLocationHelper')[0];
+    if (!helper || !map) throw new BackendError('The backend did not return a new-address form');
+    const params = { AddressHelper: { guid: helper.guid }, MapLocationHelper: { guid: map.guid } };
+    const step = async (op, values, extraParams = {}) => {
+      if (values) form.set(helper.guid, values);
+      return form.absorb(await this.call(op, { ...extraParams, ...params }, form.state()));
+    };
+
+    await step(OPS.countryChosen, { Tag: spec.tag, 'AddressKit.AddressHelper_Country': countryGuid, SearchLocalityLanguage: 'en' });
+
+    const cities = ofType(await step(OPS.searchCity, { SearchTerm: spec.city }), 'AddressKit.LocalityHelper');
+    const at = (c, k) => c.attributes[k]?.value;
+    const cityName = (c) => `cityId ${at(c, 'GeonameId')}: ${at(c, 'Name')}, ${at(c, 'AdministrativeArea') ?? '?'} (lat ${at(c, 'Latitude')}, lon ${at(c, 'Longitude')}, population ${at(c, 'Population') ?? '?'})`;
+    const exactCities = cities.filter((c) => same(at(c, 'Name'), spec.city));
+    const city = spec.cityId ? cities.find((c) => String(at(c, 'GeonameId')) === String(spec.cityId))
+      : exactCities.length === 1 ? exactCities[0] : cities.length === 1 ? cities[0] : null;
+    if (!city) throw new Error(`City "${spec.city}" is ${cities.length ? 'ambiguous' : 'not found'} in ${spec.country}; repeat the step with one of these as cityId. ${cities.map(cityName).join('; ') || 'No candidates.'}`);
+    await step(OPS.cityChosen, { SearchSelectedGeonameId: city.attributes.GeonameId.value });
+
+    const streets = ofType(await step(OPS.searchStreet, { SearchAddressLanguage: 'en', SearchAddressTerm: spec.street }), 'AddressKit.AddressSearchItem');
+    const streetName = (i) => `${i.attributes.StreetName.value}, ${i.attributes.PostalCode?.value ?? ''} ${i.attributes.Municipality?.value ?? ''} (${i.attributes.DistanceMeters?.value ?? '?'} m from the centre)`;
+    const exactStreets = streets.filter((i) => same(i.attributes.StreetName.value, spec.street));
+    if (spec.streetAsTyped) await step(OPS.streetAsTyped);
+    else if (exactStreets.length === 1) await step(OPS.streetChosen, null, { AddressSearchItem: { guid: exactStreets[0].guid } });
+    else throw new Error(`Street "${spec.street}" is ${exactStreets.length ? 'ambiguous' : 'not found'} near ${spec.city}. Candidates: ${streets.map(streetName).join('; ') || 'none'}. To save the street line exactly as given (no postal code, located at the city centre), set streetAsTyped.`);
+
+    await step(OPS.reviewAddress);
+    if (form.get(helper.guid, 'IsConfirmationDisplayed') !== true) throw new BackendError('The backend did not accept the address for confirmation; nothing was saved');
+    const formatted = form.get(helper.guid, 'FormattedAddress');
+    await step(OPS.saveAddress);
+
+    this.addressBook = undefined;
+    if (!(await this.addresses()).has(spec.tag)) throw new BackendError(`The address "${spec.tag}" is not in the address book after saving`);
+    return { address: formatted };
   }
 
   #newAddressHelper(addressGuid) {

@@ -92,3 +92,28 @@ test('rows from another quarter are never returned (the stale-read trap)', async
   assert.equal(q.start, b.Q3[0]);
   assert.equal(q.occurrences.length, 0);
 });
+
+test('an address is added through country, city and street lookups, then read back', async () => {
+  const b = fakeBackend();
+  const c = client(b);
+  const r = await c.addAddress({ tag: 'Lake', country: 'cze', city: 'Town', street: 'river road' });
+  assert.equal(r.address, 'River Road, place 1');
+  assert.ok((await c.addresses()).has('Lake')); // the cached address book was refreshed
+  const chosen = b.state.calls.find((x) => x.operationId === OPS.countryChosen);
+  assert.equal(chosen.changes.ah['AddressKit.AddressHelper_Country'].value, 'c2'); // found on the second page
+  assert.equal(chosen.changes.ah.IsNew.value, true); // what the service sent is sent back
+});
+
+test('an ambiguous city or unknown street stops before anything is saved', async () => {
+  const b = fakeBackend();
+  const c = client(b);
+  const saves = () => b.state.calls.filter((x) => x.operationId === OPS.saveAddress).length;
+  await assert.rejects(c.addAddress({ tag: 'A', country: 'Germany', city: 'Twin', street: 'River Road' }), /ambiguous.*cityId 2: Twin, East.*cityId 3: Twin, West/);
+  await assert.rejects(c.addAddress({ tag: 'A', country: 'Germany', city: 'Town', street: 'No Such' }), /not found near Town.*streetAsTyped/);
+  await assert.rejects(c.addAddress({ tag: 'A', country: 'Atlantis', city: 'Town', street: 'River Road' }), /No country "Atlantis"/);
+  await assert.rejects(c.addAddress({ tag: 'Home', country: 'Germany', city: 'Town', street: 'River Road' }), /already exists/);
+  assert.equal(saves(), 0);
+  // The two escape hatches: pick the city by id, keep the street line as typed.
+  assert.equal((await c.addAddress({ tag: 'A', country: 'Germany', city: 'Twin', cityId: '3', street: 'Farm 12', streetAsTyped: true })).address, 'Farm 12, place 3');
+  assert.equal(saves(), 1);
+});

@@ -88,9 +88,24 @@ whereabouts apply plan.json --yes
 
 Use `-` in place of the file to pass the plan on stdin.
 
-**add**: `type` is `training`, `overnight` or `timeslot`. `until` is inclusive and
-defaults to `from`. `overnight` and `timeslot` need `start` and `end`; `training` takes
-neither. An entry cannot cross a calendar quarter; split it.
+**add**: `type` is `training`, `overnight`, `timeslot` or `competition`. `until` is
+inclusive and defaults to `from`. `training` is all-day; the others need `start` and
+`end`, which apply to every day of the range. An entry cannot cross a calendar quarter;
+split it. A competition has no title of its own: it is shown under the tag of its address.
+
+**add_address**: adds an address to the address book, which later steps of the same plan
+can use.
+
+```json
+{ "action": "add_address", "tag": "Regatta course", "country": "Germany", "city": "Brandenburg an der Havel", "street": "Beetzseeufer" }
+```
+
+`country` is the English name or three-letter code. `city` and `street` are looked up by
+the service; `street` is a street name without a house number. If a lookup is ambiguous
+or finds nothing, the step fails **before anything is saved** and the error lists the
+candidates. Then repeat it with `cityId` (one of the listed ids), or with
+`"streetAsTyped": true` to store the street line exactly as given (for places without
+street names; such an address has no postal code and is located at the city centre).
 
 **delete**: `date` is any date the entry is listed on. `scope: "all"` removes the whole
 entry; `scope: "this"` removes that one day and leaves the rest. Exactly one entry must
@@ -121,8 +136,9 @@ Things to know when planning:
   asked for; overlaps show up as `issues` in the next snapshot. Choosing ranges is up to
   the caller. One entry per stay is easiest to maintain; `scope: "this"` leaves a hole
   in a series.
-- **Not supported:** adding `travel` or `competition` entries, and adding addresses. These
-  are done on the website; they can be read and deleted here.
+- **Not supported:** adding `travel` entries, house numbers on addresses, and deleting or
+  editing addresses. These are done on the website. Travel entries can be read and
+  deleted here.
 - Each step takes one to three seconds.
 
 Error codes: `not_logged_in`, `invalid_plan` (shape; has `problems`), `plan_blocked`
