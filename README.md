@@ -71,6 +71,9 @@ You do not need to be technical.
   gone, unless you ask for a file with `--out`, which is readable by your user only.
 - **It cannot submit a quarter.** There is no such command. A person reviews and submits
   on the website.
+- **What it writes is real.** With `--yes`, every step is saved to your account straight
+  away, as if entered on the website. There is no draft and no undo; a wrong entry is
+  corrected by deleting it. Without `--yes`, nothing is written.
 - **It is small enough to check.** A few source files, one dependency (the browser for
   the login window), and the code is all here to read.
 
@@ -110,7 +113,9 @@ and each day holds the three entries:
 
 ![Day view of 8 September with training, time slot and overnight address](docs/site-3-day.jpg)
 
-Nothing was submitted; that stays a person's click on the website.
+These entries were saved to the account the moment the command ran, just as if they had
+been typed into the website: there is no draft and no undo, only a further change. What
+the tool never does is submit the quarter; that stays a person's click on the website.
 
 ---
 
@@ -127,6 +132,8 @@ Read this section if you are an agent using the tool.
 - **You cannot log in.** On exit code `3`, ask the person to run `whereabouts login`.
 - **You cannot submit a quarter.** The tool has no such command. After changes, tell the
   person to review and submit on the website.
+- **Applied steps are saved for real, at once.** Not submitting is not the same as not
+  saving: there is no draft and no rollback.
 - **`apply` changes nothing unless `--yes` is given.** Run it without `--yes` first, show
   the person the step descriptions, and add `--yes` only once they agree.
 - Entries are addressed by `type`, `name` and a `date`, never by an id.
@@ -345,7 +352,8 @@ The pictures below are the tool's real output, run against an invented account
 ![Checking a plan: three steps reported ready, nothing applied](docs/1-check.png)
 
 **2. Carry it out.** With `--yes`, each step is done in order and reports how many days
-it created. `"submitted": false` is a reminder that submitting stays with you.
+it created. The entries are saved at that moment. `"submitted": false` is a reminder that submitting
+the quarter stays with you.
 
 ![Applying the plan: three steps done](docs/2-apply.png)
 
@@ -379,8 +387,13 @@ Against the real service each step takes one to three seconds.
   If WADA has changed something the tool relies on, `serviceChanges` lists what, and
   writes stay blocked until the tool is updated. Reading still works where it can.
 - Exit code `3` means the session has ended: run `whereabouts login` again.
-- A step that fails stops the plan; later steps are reported `not_attempted`. Take a new
-  snapshot before retrying, since earlier steps were carried out.
+- **A plan is not a transaction.** The whole plan is checked against the account before
+  the first write, so most mistakes stop it with nothing changed. Once it runs, steps are
+  saved one by one and each is confirmed by reading back; the service offers no way to
+  undo them together. A step that fails stops the plan, earlier steps stay saved, and
+  later steps are reported `not_attempted`. Take a new snapshot before retrying.
+- Do not run two plans, or a plan and the website, against the same account at the same
+  time; the check and the writes are not locked against other changes.
 - The service is undocumented. `src/client.js` opens with notes on how it was observed
   to behave; start there when it changes.
 
