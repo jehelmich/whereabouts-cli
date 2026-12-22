@@ -434,7 +434,7 @@ export class Client {
    * @param {{type: string, name: string, date: string, scope: 'this'|'following'|'all'}} spec
    *   `date` is the day the entry is listed under (for overnights: the evening it starts).
    *   scope 'this' removes that day only; 'following' that day and every later day of the same entry
-   *   (both flags false); 'all' the whole entry.
+   *   (both flags false, as the website's "This and future entries" sends it); 'all' the whole entry.
    */
   async delete(spec) {
     this.#assertStructure();
