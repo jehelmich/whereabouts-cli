@@ -85,6 +85,22 @@ test('delete with scope all removes the series; an ignored delete is reported', 
   await assert.rejects(client(stuck).delete({ type: 'Training', name: 'Club', date: '2027-01-10', scope: 'this' }), /still there/);
 });
 
+test('delete with scope following removes that day and later days of the same entry only', async () => {
+  const b = fakeBackend();
+  for (let d = 10; d <= 14; d++) b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, d));
+  const result = await client(b).delete({ type: 'Training', name: 'Club', date: '2027-01-12', scope: 'following' });
+  assert.deepEqual(result, { deleted: true, remainingDays: 2 });
+  assert.deepEqual(b.state.occurrences.map((o) => o.FilterStartInt), ['20270110', '20270111']);
+  const sent = b.state.calls.find((x) => x.operationId === OPS.deleteEntry).params;
+  assert.deepEqual([sent.IsSingleDelete.value, sent.IsAllEntries.value], [false, false]);
+});
+
+test('a delete that removed more or less than its scope is reported', async () => {
+  const b = fakeBackend({ followingDeletesAll: true });
+  for (let d = 10; d <= 14; d++) b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, d));
+  await assert.rejects(client(b).delete({ type: 'Training', name: 'Club', date: '2027-01-12', scope: 'following' }), /not as asked: 0 earlier and 0 later/);
+});
+
 test('rows from another quarter are never returned (the stale-read trap)', async () => {
   const b = fakeBackend({ staleSwitch: true });
   b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, 10));

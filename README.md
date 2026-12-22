@@ -247,8 +247,9 @@ made with an address keep their own copy of it, under the tag it had when they w
 made; renaming or deleting the address does not change them.
 
 **delete**: `date` is any date the entry is listed on. `scope: "all"` removes the whole
-entry; `scope: "this"` removes that one day and leaves the rest. Exactly one entry must
-match `type`, `name` and `date`.
+entry; `scope: "this"` removes that one day and leaves the rest; `scope: "following"`
+removes that day and every later day of the same entry, keeping the earlier ones.
+Exactly one entry must match `type`, `name` and `date`.
 
 Without `--yes` the plan is checked against the account and each step comes back
 `ready` or `blocked` with a reason. With `--yes` steps run in order:
@@ -275,9 +276,8 @@ Things to know when planning:
   asked for; overlaps show up as `issues` in the next snapshot. Choosing ranges is up to
   the caller. One entry per stay is easiest to maintain; `scope: "this"` leaves a hole
   in a series.
-- **Not supported:** changing an entry in place (delete it and add it again), deleting
-  "this and following days" of an entry, and submitting a quarter. Submission stays on
-  the website, by a person.
+- **Not supported:** changing an entry in place (delete it and add it again) and
+  submitting a quarter. Submission stays on the website, by a person.
 - Each step takes one to three seconds.
 
 Error codes: `not_logged_in`, `invalid_plan` (shape; has `problems`), `plan_blocked`

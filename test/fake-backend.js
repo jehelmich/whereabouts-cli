@@ -67,7 +67,9 @@ export function fakeBackend(quirks = {}) {
       case OPS.deleteEntry: {
         if (quirks.deleteDoesNothing) return { status: 200, json: {} };
         const target = state.occurrences.find((o) => o.guid === body.params.CalendarDisplayEvent.guid);
-        state.occurrences = state.occurrences.filter((o) => (body.params.IsAllEntries.value ? o.EventUID !== target.EventUID : o !== target));
+        const { IsAllEntries: all, IsSingleDelete: single } = body.params;
+        const goes = (o) => (single.value ? o === target : o.EventUID === target.EventUID && (all.value || quirks.followingDeletesAll || o.FilterStartInt >= target.FilterStartInt));
+        state.occurrences = state.occurrences.filter((o) => !goes(o));
         return { status: 200, json: {} };
       }
       case OPS.listCountries: {

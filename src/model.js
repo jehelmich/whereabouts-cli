@@ -144,7 +144,7 @@ export const PLAN_SCHEMA = {
           type: { enum: Object.keys(TYPE_NAMES) },
           name: { type: 'string', description: 'The entry `name` from the snapshot' },
           date: { type: 'string', format: 'date', description: 'Any date the entry is listed on' },
-          scope: { enum: ['this', 'all'], description: '`this` removes that day only; `all` removes the whole entry' },
+          scope: { enum: ['this', 'following', 'all'], description: '`this` removes that day only; `following` that day and every later day of the entry; `all` the whole entry' },
         },
       },
     ],
@@ -203,7 +203,7 @@ export function checkPlan(plan) {
     } else if (raw?.action === 'delete') {
       if (!raw.name) bad('name (the entry name from the snapshot) is required');
       date(raw.date, 'date');
-      if (raw.scope !== 'this' && raw.scope !== 'all') bad('scope must be "this" (that day only) or "all" (the whole entry)');
+      if (!['this', 'following', 'all'].includes(raw.scope)) bad('scope must be "this" (that day only), "following" (that day and later days) or "all" (the whole entry)');
       steps.push({ action: 'delete', type, name: raw.name, date: raw.date, scope: raw.scope });
     } else bad('action must be "add", "delete", "add_address", "edit_address" or "delete_address"');
   });
@@ -264,5 +264,5 @@ export function describeStep(s) {
     const where = s.toAddressTag ? `from "${s.addressTag}" to "${s.toAddressTag}" by ${s.transport.toLowerCase()}${s.booking ? ` (booking ${s.booking})` : ''}` : `at "${s.addressTag}"`;
     return `add ${type} ${where}, ${when}, ${s.start ? `${s.start}-${s.end}` : 'all day'}${s.phone ? `, phone ${s.phone}` : ''}`;
   }
-  return `delete ${type} "${s.name}" on ${s.date} (${s.scope === 'all' ? 'the whole entry' : 'that day only'})`;
+  return `delete ${type} "${s.name}" on ${s.date} (${{ all: 'the whole entry', following: 'that day and the following days', this: 'that day only' }[s.scope]})`;
 }

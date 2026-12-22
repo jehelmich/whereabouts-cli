@@ -431,13 +431,14 @@ export class Client {
 
   /**
    * Delete by exact match. Refuses unless exactly one occurrence matches type + name + date.
-   * @param {{type: string, name: string, date: string, scope: 'this'|'all'}} spec
+   * @param {{type: string, name: string, date: string, scope: 'this'|'following'|'all'}} spec
    *   `date` is the day the entry is listed under (for overnights: the evening it starts).
-   *   scope 'this' removes that day only; 'all' removes the whole series. ("this and future" is unverified.)
+   *   scope 'this' removes that day only; 'following' that day and every later day of the same entry
+   *   (both flags false); 'all' the whole entry.
    */
   async delete(spec) {
     this.#assertStructure();
-    if (spec.scope !== 'this' && spec.scope !== 'all') throw new Error('scope must be "this" or "all"');
+    if (!['this', 'following', 'all'].includes(spec.scope)) throw new Error('scope must be "this", "following" or "all"');
     dayMs(spec.date); // validates the date
     const dateInt = spec.date.replaceAll('-', '');
     const q = await this.quarter(spec.date);
@@ -449,8 +450,18 @@ export class Client {
       { changes: { [o.obj.guid]: o.changes, [q.helper.guid]: q.helperChanges }, objects: [o.obj, q.helper] });
     if (json.datavalidation?.length) throw new BackendError('The backend rejected the delete');
     const after = await this.quarter(spec.date);
+    // The quarter is read again: the day itself must be gone, and the rest of the entry must be what the scope promises.
+    const sameEntry = after.occurrences.filter((x) => x.v.EventUID === o.v.EventUID);
     const still = after.occurrences.some((x) => x.v.EventType === spec.type && x.v.Description === spec.name && String(x.v.FilterStartInt) === dateInt);
     if (still) throw new BackendError('Delete was accepted but the entry is still there; nothing more was attempted');
-    return { deleted: true };
+    const later = sameEntry.filter((x) => String(x.v.FilterStartInt) > dateInt).length;
+    const earlier = sameEntry.length - later;
+    const before = q.occurrences.filter((x) => x.v.EventUID === o.v.EventUID);
+    const earlierBefore = before.filter((x) => String(x.v.FilterStartInt) < dateInt).length;
+    const wrong = spec.scope === 'all' ? sameEntry.length > 0
+      : spec.scope === 'following' ? later > 0 || earlier !== earlierBefore
+        : sameEntry.length !== before.length - 1;
+    if (wrong) throw new BackendError(`Deleted, but not as asked: ${earlier} earlier and ${later} later day(s) of the entry remain; re-read and correct`);
+    return { deleted: true, remainingDays: sameEntry.length };
   }
 }
