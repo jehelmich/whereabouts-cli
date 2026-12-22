@@ -5,6 +5,27 @@ program or an LLM agent on an athlete's behalf. It does two things: it returns t
 athlete's whereabouts and address book as JSON, and it carries out a JSON plan of
 changes. There is no browser involved after login.
 
+## Why this exists
+
+Athletes in a testing pool must tell anti-doping authorities where they sleep, where
+they train and where they can be found for an hour of every day, months in advance,
+and keep it correct as plans change. Getting it wrong can end a career.
+
+It is unacceptable to demand that much of a person's private life and then not provide
+a suitable way to hand it over. The official interface is dated, slow and unreliable.
+It is not intuitive, not efficient and not accessible. There is no API, and no
+long-lived access token, so athletes cannot even build or use third-party software to
+manage their own data when the official tool falls short.
+
+This project is a protest against that measure and its mismanagement. It is also a
+bridge: a way for anyone to comply easily and accurately, without losing hours of
+their life to clicking through a web form.
+
+It should not need to exist. An official API with long-lived, athlete-controlled
+access tokens would replace it, and we would welcome that.
+
+## Status
+
 Unofficial; not affiliated with or endorsed by WADA or any anti-doping organisation.
 The athlete remains responsible for the accuracy of their whereabouts and for the
 service's terms of use.
