@@ -1,0 +1,178 @@
+// Pure functions: turn what the service returns into plain data, and check a plan before it runs.
+// No network, no clock, no files, so everything here is unit-tested.
+
+import { dayMs, VERIFIED_ADD } from './client.js';
+
+/** Public names for the service's entry types. */
+export const TYPE_NAMES = { training: 'Training', overnight: 'Overnight', timeslot: 'Timeslot', travel: 'Transit', competition: 'Competition' };
+const PUBLIC_NAME = Object.fromEntries(Object.entries(TYPE_NAMES).map(([k, v]) => [v, k]));
+
+const isoDate = (yyyymmdd) => `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}`;
+const DAY_MS = 86400000;
+
+/** Calendar quarter of a date, e.g. "2027-Q1". Entries cannot cross a quarter. */
+export const quarterKey = (iso) => `${iso.slice(0, 4)}-Q${Math.ceil(Number(iso.slice(5, 7)) / 3)}`;
+
+function toDay(v, minutes) {
+  const timed = v.EventType !== 'Training';
+  return {
+    date: isoDate(String(v.FilterStartInt)),
+    type: PUBLIC_NAME[v.EventType] ?? v.EventType,
+    name: v.Description,
+    start: timed ? v.DisplayStartHour : null,
+    end: timed ? v.DisplayEndHour : null,
+    timezone: timed ? (v.StartTimezoneName ?? null) : null,
+    startUtc: new Date(Number(v.StartGeoDate)).toISOString(),
+    minutes: minutes.get(v.EventUID) ?? null,
+  };
+}
+
+const byDateTypeName = (a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.name.localeCompare(b.name);
+
+/**
+ * One row per entry per day.
+ * `date` is the day the service lists the entry under; for an overnight that is the evening it starts.
+ */
+export function toDays(quarter) {
+  const minutes = new Map(quarter.events.map((e) => [e.EventUID, Number(e.Duration)]));
+  return quarter.occurrences.map(({ v }) => toDay(v, minutes)).sort(byDateTypeName);
+}
+
+/**
+ * One row per entry as the service stores it (a single day, or a series over a date range).
+ * `missingDates` lists days inside the range that were removed from the series.
+ */
+export function toEntries(quarter) {
+  const minutes = new Map(quarter.events.map((e) => [e.EventUID, Number(e.Duration)]));
+  const groups = new Map();
+  for (const { v } of quarter.occurrences) {
+    if (!groups.has(v.EventUID)) groups.set(v.EventUID, []);
+    groups.get(v.EventUID).push(toDay(v, minutes));
+  }
+  return [...groups.values()].map((days) => {
+    days.sort(byDateTypeName);
+    const first = days[0];
+    const until = days.at(-1).date;
+    const present = new Set(days.map((d) => d.date));
+    const missingDates = [];
+    for (let ms = dayMs(first.date); ms <= dayMs(until); ms += DAY_MS) {
+      const iso = new Date(ms).toISOString().slice(0, 10);
+      if (!present.has(iso)) missingDates.push(iso);
+    }
+    return { type: first.type, name: first.name, from: first.date, until, days: days.length, start: first.start, end: first.end, timezone: first.timezone, missingDates };
+  }).sort((a, b) => a.from.localeCompare(b.from) || a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
+}
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** JSON Schema of a plan, for consumers that want to validate before calling. */
+export const PLAN_SCHEMA = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  title: 'whereabouts plan',
+  description: 'Steps run in order and stop at the first failure. An entry cannot cross a calendar quarter.',
+  type: 'array',
+  minItems: 1,
+  items: {
+    oneOf: [
+      {
+        type: 'object',
+        description: 'Create one entry covering every day from `from` to `until` inclusive.',
+        required: ['action', 'type', 'address', 'from'],
+        additionalProperties: false,
+        properties: {
+          action: { const: 'add' },
+          type: { enum: ['training', 'overnight', 'timeslot'], description: 'training is all-day; overnight and timeslot need start and end' },
+          address: { type: 'string', description: 'A `tag` from the snapshot address list' },
+          from: { type: 'string', format: 'date', description: 'YYYY-MM-DD. For overnight: the evening the night starts' },
+          until: { type: 'string', format: 'date', description: 'Last day, inclusive. Defaults to `from`' },
+          start: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'Local time at the address' },
+          end: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'Local time at the address; may be on the next day' },
+          phone: { type: 'string', description: 'Optional phone number for this entry' },
+        },
+      },
+      {
+        type: 'object',
+        description: 'Delete the one entry of this type and name listed on this date.',
+        required: ['action', 'type', 'name', 'date', 'scope'],
+        additionalProperties: false,
+        properties: {
+          action: { const: 'delete' },
+          type: { enum: Object.keys(TYPE_NAMES) },
+          name: { type: 'string', description: 'The entry `name` from the snapshot' },
+          date: { type: 'string', format: 'date', description: 'Any date the entry is listed on' },
+          scope: { enum: ['this', 'all'], description: '`this` removes that day only; `all` removes the whole entry' },
+        },
+      },
+    ],
+  },
+};
+
+/**
+ * Check the shape of a plan before anything is sent, and normalise it.
+ * @param {unknown} plan array of {action:'add'|'delete', ...}
+ * @returns {{steps: object[], problems: string[]}}
+ */
+export function checkPlan(plan) {
+  const problems = [];
+  const steps = [];
+  if (!Array.isArray(plan) || plan.length === 0) return { steps, problems: ['The plan must be a non-empty list of steps.'] };
+  plan.forEach((raw, i) => {
+    const bad = (msg) => problems.push(`Step ${i + 1}: ${msg}`);
+    const date = (v, name) => { try { dayMs(v); return true; } catch (e) { bad(`${name}: ${e.message}`); return false; } };
+    const type = TYPE_NAMES[String(raw?.type ?? '').toLowerCase()];
+    if (!type) bad(`type must be one of ${Object.keys(TYPE_NAMES).join(', ')}`);
+    if (raw?.action === 'add') {
+      if (type && !VERIFIED_ADD.has(type)) bad(`adding ${raw.type} entries is not supported; add it on the website`);
+      if (!raw.address) bad('address (a tag from the address list) is required');
+      const until = raw.until ?? raw.from;
+      if (date(raw.from, 'from') && date(until, 'until')) {
+        if (until < raw.from) bad('until is before from');
+        else if (quarterKey(until) !== quarterKey(raw.from)) bad('an entry cannot cross a calendar quarter; split it at the quarter boundary');
+      }
+      const timed = type !== 'Training';
+      if (type && timed && !(TIME.test(raw.start ?? '') && TIME.test(raw.end ?? ''))) bad('start and end are required as HH:MM');
+      if (type && !timed && (raw.start || raw.end)) bad('training entries are all-day; remove start and end');
+      steps.push({ action: 'add', type, addressTag: raw.address, from: raw.from, until, start: raw.start, end: raw.end, phone: raw.phone });
+    } else if (raw?.action === 'delete') {
+      if (!raw.name) bad('name (the entry name from the snapshot) is required');
+      date(raw.date, 'date');
+      if (raw.scope !== 'this' && raw.scope !== 'all') bad('scope must be "this" (that day only) or "all" (the whole entry)');
+      steps.push({ action: 'delete', type, name: raw.name, date: raw.date, scope: raw.scope });
+    } else bad('action must be "add" or "delete"');
+  });
+  return { steps, problems };
+}
+
+/** Dates whose quarters a plan needs read before it can be checked against the account. */
+export function quartersNeeded(steps) {
+  const dates = new Map();
+  for (const s of steps) if (s.action === 'delete') dates.set(quarterKey(s.date), s.date);
+  return [...dates.values()];
+}
+
+/**
+ * Check a normalised plan against the account as it is now. Reads only.
+ * A delete is checked against the current state, so a plan cannot delete an entry it adds itself.
+ * @param {object[]} steps from checkPlan
+ * @param {Set<string>} addressTags
+ * @param {ReturnType<typeof toDays>} days all days of the quarters from quartersNeeded
+ * @returns {(string|null)[]} one problem or null per step
+ */
+export function preflight(steps, addressTags, days) {
+  return steps.map((s) => {
+    if (s.action === 'add') return addressTags.has(s.addressTag) ? null : `no address tagged "${s.addressTag}"; known tags: ${[...addressTags].join(', ')}`;
+    const type = PUBLIC_NAME[s.type];
+    const n = days.filter((d) => d.type === type && d.name === s.name && d.date === s.date).length;
+    return n === 1 ? null : `${n} entries match ${type} "${s.name}" on ${s.date}; exactly 1 is required`;
+  });
+}
+
+/** One plain-language line per step. */
+export function describeStep(s) {
+  const type = PUBLIC_NAME[s.type] ?? s.type;
+  if (s.action === 'add') {
+    const when = s.from === s.until ? s.from : `${s.from} to ${s.until}`;
+    return `add ${type} at "${s.addressTag}", ${when}, ${s.start ? `${s.start}-${s.end}` : 'all day'}${s.phone ? `, phone ${s.phone}` : ''}`;
+  }
+  return `delete ${type} "${s.name}" on ${s.date} (${s.scope === 'all' ? 'the whole entry' : 'that day only'})`;
+}
