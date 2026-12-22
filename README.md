@@ -24,11 +24,22 @@ their life to clicking through a web form.
 It should not need to exist. An official API with long-lived, athlete-controlled
 access tokens would replace it, and we would welcome that.
 
-## Status
+## Disclaimer
 
 Unofficial; not affiliated with or endorsed by WADA or any anti-doping organisation.
-The athlete remains responsible for the accuracy of their whereabouts and for the
-service's terms of use.
+
+- **You remain responsible.** The athlete alone is responsible for the accuracy and
+  timeliness of their whereabouts and for the service's terms of use. Check what this
+  tool entered before you submit, on the website.
+- **Errors are at your own risk.** The tool has been tested to the best of my knowledge
+  and ability, but it may contain mistakes. Any wrong, missing or late filing that
+  results from using it, and any consequence of that, remains with you. It comes with
+  no warranty; see [LICENSE](LICENSE).
+- **WADA can change their website at any time**, without notice, and that can break
+  this tool. It checks the service's structure on every run and refuses to write when
+  something it relies on has changed, but that check cannot catch everything.
+- **Maintenance is best effort.** I update it as I notice changes through my own use.
+  I cannot guarantee it stays up to date or keeps working.
 
 ## Contract
 
