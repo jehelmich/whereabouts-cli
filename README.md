@@ -1,9 +1,23 @@
 # whereabouts-cli
 
-A small command-line interface to WADA's Athlete Center, built to be driven by a
-program or an LLM agent on an athlete's behalf. It does two things: it returns the
-athlete's whereabouts and address book as JSON, and it carries out a JSON plan of
-changes. There is no browser involved after login.
+File your anti-doping whereabouts in WADA's Athlete Center by telling an AI agent what
+you want, instead of clicking through the website. Unofficial.
+
+## Start here
+
+You do not need to be technical.
+
+1. **Install it.** Ask your AI agent (Claude Code or similar) to "install whereabouts-cli
+   from github.com/jehelmich/whereabouts-cli". Or do it yourself: see [Install](#install).
+2. **Point your agent at this page.** Say: "Read the whereabouts-cli README and help me
+   with my whereabouts." It will take it from there.
+3. **Log in when asked.** A browser window opens with WADA's own login page. You type
+   your password and authenticator code yourself; the agent and the tool never see them.
+4. **Say what you want in plain words.** "I'm at home from the 10th to the 31st, test slot
+   at 7 am, training at the club." The agent shows you what it will enter and waits for
+   your yes.
+5. **Check and submit on the website yourself.** The tool cannot submit a quarter. That
+   last click is always yours.
 
 ## Why this exists
 
@@ -24,6 +38,51 @@ their life to clicking through a web form.
 It should not need to exist. An official API with long-lived, athlete-controlled
 access tokens would replace it, and we would welcome that.
 
+## Is it safe?
+
+- **You log in yourself, in a browser window on your own computer.** The window shows
+  WADA's own login page. The tool does not type, read or store your password or your
+  authenticator code. It has no way to log in for you.
+- **Only the session cookie is kept**, the same thing your browser keeps after you log
+  in. It goes into your operating system's credential store, encrypted and tied to your
+  user account. `whereabouts logout` removes it.
+- **It talks to WADA only**, over HTTPS: the Athlete Center server your browser uses,
+  whose address is fixed in the code, and WADA's login page in the login window. Nothing is sent to the
+  author, to a cloud service or to anyone else, and there is no telemetry.
+- **Your whereabouts are not stored by the tool.** They are read from WADA, printed, and
+  gone, unless you ask for a file with `--out`, which is readable by your user only.
+- **It cannot submit a quarter.** There is no such command. A person reviews and submits
+  on the website.
+- **It is small enough to check.** A few source files, one dependency (the browser for
+  the login window), and the code is all here to read.
+
+If an LLM agent drives the tool, the agent sees what the tool prints: your addresses and
+entries. It never sees your password, your authenticator code or the session cookie.
+
+## See it work
+
+A real account, with two example addresses made for the purpose. September is empty:
+every day is flagged as incomplete.
+
+![Athlete Center calendar for September, every day flagged incomplete](docs/site-1-before.jpg)
+
+One command with [docs/example-plan.json](docs/example-plan.json) adds an overnight
+address, a 60-minute time slot and a training location for 6 to 12 September:
+
+```bash
+whereabouts apply docs/example-plan.json --yes
+```
+
+The website now shows that week as complete,
+
+![The same calendar, 6 to 12 September marked complete](docs/site-2-after.jpg)
+
+and each day holds the three entries:
+
+![Day view of 8 September with training, time slot and overnight address](docs/site-3-day.jpg)
+
+Nothing was submitted; that stays a person's click on the website.
+
 ## Disclaimer
 
 Unofficial; not affiliated with or endorsed by WADA or any anti-doping organisation.
@@ -41,55 +100,13 @@ Unofficial; not affiliated with or endorsed by WADA or any anti-doping organisat
 - **Maintenance is best effort.** I update it as I notice changes through my own use.
   I cannot guarantee it stays up to date or keeps working.
 
-## Your login stays on your machine
+---
 
-- **You log in yourself, in a browser window on your own computer.** The window shows
-  WADA's own login page. The tool does not type, read or store your password or your
-  authenticator code. It has no way to log in for you.
-- **Only the session cookie is kept**, the same thing your browser keeps after you log
-  in. It goes into your operating system's credential store, encrypted and tied to your
-  user account. `whereabouts logout` removes it.
-- **It talks to WADA only**, over HTTPS: the Athlete Center server your browser uses,
-  whose address is fixed in the code, and WADA's login page in the login window. Nothing is sent to the
-  author, to a cloud service or to anyone else, and there is no telemetry.
-- **Your whereabouts are not stored by the tool.** They are read from WADA, printed, and
-  gone, unless you ask for a file with `--out` or `export`; those files are readable by
-  your user only.
-- **It cannot submit a quarter.** There is no such command. A person reviews and submits
-  on the website.
-- **It is small enough to check.** A few source files, one dependency (the browser for
-  the login window), and the code is all here to read.
+# Technical reference
 
-If an LLM agent drives the tool, the agent sees what the tool prints: your addresses and
-entries. It never sees your password, your authenticator code or the session cookie.
+Everything below is for agents, developers and anyone who wants to check how it works.
 
-## How it works
-
-The pictures below are the tool's real output, run against an invented account
-(`docs/make-screenshots.mjs` regenerates them). Each command prints one JSON document.
-
-**1. Check a plan.** Without `--yes`, nothing is changed; you see what would happen.
-
-![Checking a plan: three steps reported ready, nothing applied](docs/1-check.png)
-
-**2. Carry it out.** With `--yes`, each step is done in order and reports how many days
-it created. `"submitted": false` is a reminder that submitting stays with you.
-
-![Applying the plan: three steps done](docs/2-apply.png)
-
-**3. Confirm.** A snapshot reads the quarter back from the service: addresses, entries,
-and any days still flagged as incomplete.
-
-![Snapshot showing the three new entries and no issues](docs/3-confirm.png)
-
-**4. Mistakes are refused before anything is written.** A misspelt address tag or a
-delete that does not match exactly one entry blocks the whole plan.
-
-![A plan refused: unknown address tag and a delete that matches nothing](docs/4-refused.png)
-
-Against the real service each step takes one to three seconds.
-
-## Contract
+## For agents: the contract
 
 Read this section if you are an agent using the tool.
 
@@ -176,8 +193,11 @@ whereabouts apply plan.json --yes
 **add**: `type` is `training`, `overnight`, `timeslot`, `competition` or `travel`.
 `until` is inclusive and defaults to `from`. `training` is all-day; the others need
 `start` and `end`, which apply to every day of the range. An entry cannot cross a
-calendar quarter; split it. A competition has no title of its own: it is shown under the
-tag of its address.
+calendar quarter; split it.
+
+A `competition` covers a single day, so a regatta of several days is one step per day.
+(Sent as a range, the service stretches every day's entry over the whole range.) It has
+no title of its own: it is shown under the tag of its address.
 
 A `travel` entry is a single day from `address` to `to`, with a `transport` of `plane`,
 `train`, `boat` or `other`, and an optional `booking` reference:
@@ -279,10 +299,6 @@ npm install
 ```
 
 ```bash
-npx playwright install chromium
-```
-
-```bash
 npm link
 ```
 
@@ -292,6 +308,7 @@ Then log in:
 whereabouts login
 ```
 
+The first login downloads the browser used for the login window (once, about 150 MB).
 A window opens and the person logs in with password and authenticator code. The tool
 types nothing; it copies the resulting session cookie into the system's credential store
 and closes the window. How long a session lasts is not yet known; when it ends, commands
@@ -308,24 +325,58 @@ The session cookie is the only thing stored, encrypted and tied to your user acc
 There is no plain-file fallback: without a credential store, login fails and says why.
 Day-to-day use is on macOS; Linux and Windows are covered by the automated tests only.
 
-## Safeguards
+## How it works inside
+
+### Example output
+
+The pictures below are the tool's real output, run against an invented account
+(`docs/make-screenshots.mjs` regenerates them). Each command prints one JSON document.
+
+**1. Check a plan.** Without `--yes`, nothing is changed; you see what would happen.
+
+![Checking a plan: three steps reported ready, nothing applied](docs/1-check.png)
+
+**2. Carry it out.** With `--yes`, each step is done in order and reports how many days
+it created. `"submitted": false` is a reminder that submitting stays with you.
+
+![Applying the plan: three steps done](docs/2-apply.png)
+
+**3. Confirm.** A snapshot reads the quarter back from the service: addresses, entries,
+and any days still flagged as incomplete.
+
+![Snapshot showing the three new entries and no issues](docs/3-confirm.png)
+
+**4. Mistakes are refused before anything is written.** A misspelt address tag or a
+delete that does not match exactly one entry blocks the whole plan.
+
+![A plan refused: unknown address tag and a delete that matches nothing](docs/4-refused.png)
+
+Against the real service each step takes one to three seconds.
+
+### Safeguards
 
 - No code path submits a quarter.
 - No password or authenticator code is read or stored.
 - The session cookie is sent to one fixed host over HTTPS and nowhere else.
 - The credential store encrypts the session cookie at rest, but any program running as the same
-  macOS user can ask for it, as with a file only that user can read.
+  user can ask for it, as with a file only that user can read.
 - Before writing, the tool compares the service's description of its own data and
   operations with what it was written against, and refuses to write on a difference.
 - A delete needs exactly one match and is confirmed by reading again.
 - An add is reported `done` only if the service confirms the expected number of days.
 
-## Also
+### When something goes wrong
 
-`whereabouts export -o file.ics --date D` writes the quarter as a calendar file (one
-event per day, no coordinates, readable by the owner only).
+- `whereabouts status` says whether the session is valid and whether writes are allowed.
+  If WADA has changed something the tool relies on, `serviceChanges` lists what, and
+  writes stay blocked until the tool is updated. Reading still works where it can.
+- Exit code `3` means the session has ended: run `whereabouts login` again.
+- A step that fails stops the plan; later steps are reported `not_attempted`. Take a new
+  snapshot before retrying, since earlier steps were carried out.
+- The service is undocumented. `src/client.js` opens with notes on how it was observed
+  to behave; start there when it changes.
 
-## Code
+### Code
 
 | File | Job |
 |---|---|
@@ -336,10 +387,12 @@ event per day, no coordinates, readable by the owner only).
 | `src/transport.js` | HTTPS to the fixed host; cookies; ended-session detection |
 | `src/keychain.js` | Session storage in the system credential store (macOS, Linux, Windows) |
 | `src/login.js` | The login window (temporary profile, discarded on close) |
-| `src/ics.js` | Calendar export |
 
 ```bash
 npm test
 ```
 
 Tests use an invented stand-in for the service; no login, no personal data.
+
+Changes are welcome. Keep the rules the tool is built on: no submit command, no stored
+credentials, one fixed host, and every write confirmed by reading back.

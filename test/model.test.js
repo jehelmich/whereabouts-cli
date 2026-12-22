@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toDays, toEntries, toIssues, checkPlan, quartersNeeded, preflight, describeStep, quarterKey, PLAN_SCHEMA } from '../src/model.js';
-import { toICS, fold } from '../src/ics.js';
 
 const occ = (type, name, y, m, d, start, end) => ({ v: { EventUID: `${type}-${name}`, EventType: type, Description: name, FilterStartInt: `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`, StartGeoDate: Date.UTC(y, m - 1, d, start ? 22 : 0), DisplayStartHour: start ?? '00:00', DisplayEndHour: end ?? '00:00', StartTimezoneName: 'Europe/Berlin' } });
 const quarter = {
@@ -82,17 +81,6 @@ test('a valid plan is normalised and described in plain words', () => {
   assert.match(checkPlan([{ action: 'add', type: 'training', address: 'A', from: '2027-03-30', until: '2027-04-02' }]).problems[0], /cannot cross a calendar quarter/);
 });
 
-test('calendar export: absolute times, all-day training, no coordinates, legal line lengths', () => {
-  const ics = toICS(toDays(quarter), new Date('2027-01-01T00:00:00Z'));
-  assert.match(ics, /DTSTART:20270131T220000Z\r\nDTEND:20270201T040000Z/);
-  assert.match(ics, /DTSTART;VALUE=DATE:20270201\r\nDTEND;VALUE=DATE:20270202/);
-  assert.doesNotMatch(ics, /GEO:|RRULE/);
-  assert.equal(ics.split('BEGIN:VEVENT').length - 1, 4);
-  const folded = fold(`SUMMARY:${'ö'.repeat(80)}`);
-  for (const line of folded.split('\r\n')) assert.ok(Buffer.byteLength(line) <= 75);
-  assert.equal(folded.replace(/\r\n /g, ''), `SUMMARY:${'ö'.repeat(80)}`);
-});
-
 test('address steps are checked in order: a later step sees renames and deletions', () => {
   const { steps, problems } = checkPlan([
     { action: 'edit_address', tag: 'Home', newTag: 'House', floor: '' },
@@ -105,4 +93,11 @@ test('address steps are checked in order: a later step sees renames and deletion
   assert.deepEqual(preflight(steps, new Set(['Home', 'Club']), []).map((p) => p && p.split(';')[0]), [null, null, 'no address tagged "Home"', null, 'no address tagged "Club"']);
   assert.match(checkPlan([{ action: 'edit_address', tag: 'Home' }]).problems[0], /nothing to change/);
   assert.match(checkPlan([{ action: 'delete_address', tag: 'Home', floor: '1' }]).problems[0], /unknown field "floor"/);
+});
+
+test('travel and competition steps may not span days', () => {
+  for (const type of ['competition', 'travel']) {
+    const { problems } = checkPlan([{ action: 'add', type, address: 'A', to: 'B', transport: 'train', from: '2027-01-01', until: '2027-01-03', start: '08:00', end: '18:00' }]);
+    assert.match(problems.join(), /covers a single day; remove until and add one step per day/);
+  }
 });

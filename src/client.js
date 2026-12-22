@@ -368,7 +368,10 @@ export class Client {
     const fromMs = dayMs(spec.from);
     const untilMs = dayMs(spec.until ?? spec.from);
     if (untilMs < fromMs) throw new Error('until is before from');
-    if (travel && untilMs !== fromMs) throw new Error('A travel entry covers a single day');
+    // Travel and competition are single events with a free start and end time. Sent as a range, the
+    // service repeats the event daily AND stretches every repeat over the whole range.
+    const single = travel || spec.type === 'Competition';
+    if (single && untilMs !== fromMs) throw new Error(`A ${travel ? 'travel' : 'competition'} entry covers a single day; add one per day`);
     if (travel && !(spec.toAddressTag && TRANSPORT.includes(spec.transport))) throw new Error(`A travel entry needs a destination address and a transport: ${TRANSPORT.join(', ')}`);
 
     const origin = await this.#place(spec.addressTag);
@@ -389,10 +392,11 @@ export class Client {
       'Calendar.CalendarEvent_AddressSearchHelper_Start': origin.obj.guid, 'Calendar.CalendarEvent_AddressSearchHelper_End': destination.obj.guid,
       StartDate: fromMs, EndDate: fromMs,
     };
-    if (travel) {
-      // As the website's travel form sends it: the default "single day" mode, no range, no IsTimeSpecified.
-      Object.assign(set, { UntilDate: fromMs, TravelType: spec.transport });
-      if (spec.booking) set.ReservationNumber = spec.booking;
+    if (single) {
+      // As the website's form sends it: the default "single day" mode, no range, no IsTimeSpecified.
+      set.UntilDate = fromMs;
+      if (travel) set.TravelType = spec.transport;
+      if (travel && spec.booking) set.ReservationNumber = spec.booking;
     } else {
       set.UntilDate = untilMs + DAY_MS - 1000; // last second of the final day, as the website sends it for ranges
       set.SelectionMode = 'FT'; // "From - To"

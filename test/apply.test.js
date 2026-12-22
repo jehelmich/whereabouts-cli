@@ -63,9 +63,9 @@ test('a plan can add an address and use it in a later step', async () => {
   const { b, client } = setup();
   const { outcome, doc } = await runPlan(client, [
     { action: 'add_address', tag: 'Course', country: 'Germany', city: 'Town', street: 'River Road' },
-    { action: 'add', type: 'competition', address: 'Course', from: '2027-01-10', until: '2027-01-11', start: '08:00', end: '18:00' },
+    { action: 'add', type: 'competition', address: 'Course', from: '2027-01-10', start: '08:00', end: '18:00' },
   ], true);
   assert.equal(outcome, 'ok');
-  assert.deepEqual(doc.steps.map((s) => [s.status, s.address, s.days]), [['done', 'River Road, place 1', undefined], ['done', undefined, 2]]);
-  assert.deepEqual(b.state.occurrences.map((o) => [o.EventType, o.Description]), [['Competition', 'Course'], ['Competition', 'Course']]);
+  assert.deepEqual(doc.steps.map((s) => [s.status, s.address, s.days]), [['done', 'River Road, place 1', undefined], ['done', undefined, 1]]);
+  assert.deepEqual(b.state.occurrences.map((o) => [o.EventType, o.Description]), [['Competition', 'Course']]);
 });

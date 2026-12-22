@@ -151,3 +151,14 @@ test('an address is renamed and its details changed in place, then deleted', asy
   await c.deleteAddress({ tag: 'House' });
   assert.deepEqual([...(await c.addresses()).keys()], ['Club']);
 });
+
+test('a competition is sent as a single-day event, never as a range', async () => {
+  const b = fakeBackend();
+  const c = client(b);
+  // As a range, the service repeats the event daily and stretches each repeat over the whole range.
+  await assert.rejects(c.add({ type: 'Competition', addressTag: 'Club', from: '2027-01-09', until: '2027-01-10', start: '08:00', end: '18:00' }), /single day; add one per day/);
+  await c.add({ type: 'Competition', addressTag: 'Club', from: '2027-01-09', start: '08:00', end: '18:00' });
+  const save = b.state.calls.find((x) => x.operationId === OPS.saveEntry);
+  const draft = save.changes[save.params.CalendarEvent.guid];
+  assert.deepEqual([draft.UntilDate.value, draft.SelectionMode, draft.IsTimeSpecified], [Date.UTC(2027, 0, 9), undefined, undefined]);
+});

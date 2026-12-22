@@ -23,8 +23,6 @@ function toDay(v, masters) {
     start: timed ? v.DisplayStartHour : null,
     end: timed ? v.DisplayEndHour : null,
     timezone: timed ? (master?.TimezoneStart ?? v.StartTimezoneName ?? null) : null,
-    startUtc: new Date(Number(v.StartGeoDate)).toISOString(),
-    minutes: master ? Number(master.Duration) : null,
   };
 }
 
@@ -93,7 +91,7 @@ export const PLAN_SCHEMA = {
         additionalProperties: false,
         properties: {
           action: { const: 'add' },
-          type: { enum: ['training', 'overnight', 'timeslot', 'competition', 'travel'], description: 'training is all-day; the others need start and end' },
+          type: { enum: ['training', 'overnight', 'timeslot', 'competition', 'travel'], description: 'training is all-day; the others need start and end. travel and competition cover a single day: no until' },
           address: { type: 'string', description: 'A `tag` from the snapshot address list. For travel: where the journey starts' },
           to: { type: 'string', description: 'Travel only, required: tag of the address where the journey ends' },
           transport: { enum: ['plane', 'train', 'boat', 'other'], description: 'Travel only, required' },
@@ -196,10 +194,10 @@ export function checkPlan(plan) {
       if (type && timed && !(TIME.test(raw.start ?? '') && TIME.test(raw.end ?? ''))) bad('start and end are required as HH:MM');
       if (type && !timed && (raw.start || raw.end)) bad('training entries are all-day; remove start and end');
       const transport = TRANSPORT.find((t) => t.toLowerCase() === String(raw.transport ?? '').toLowerCase());
+      if ((type === 'Transit' || type === 'Competition') && raw.until && raw.until !== raw.from) bad(`a ${raw.type} entry covers a single day; remove until and add one step per day`);
       if (type === 'Transit') {
         if (!raw.to) bad('to (the tag of the destination address) is required for travel');
         if (!transport) bad(`transport must be one of ${TRANSPORT.map((t) => t.toLowerCase()).join(', ')}`);
-        if (raw.until && raw.until !== raw.from) bad('a travel entry covers a single day; remove until');
       } else if (raw.to || raw.transport || raw.booking) bad('to, transport and booking apply to travel only');
       steps.push({ action: 'add', type, addressTag: raw.address, toAddressTag: raw.to, transport, booking: raw.booking, from: raw.from, until, start: raw.start, end: raw.end, phone: raw.phone });
     } else if (raw?.action === 'delete') {
