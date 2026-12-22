@@ -16,6 +16,8 @@ const HELP = `whereabouts: read and change WADA Athlete Center whereabouts. Outp
 
   whereabouts snapshot [--date D] [--days] [--out FILE]
                                        addresses, entries and issues of the quarter containing D
+  whereabouts snapshot --issues [--date D]
+                                       only the open issues of that quarter
   whereabouts apply PLAN               check a plan against the account; changes nothing
   whereabouts apply PLAN --yes         check, then carry it out
                                        PLAN is the JSON itself (one step or a list), a file, or "-" for stdin
@@ -39,13 +41,13 @@ async function open() {
 
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
-async function snapshot(client, date, withDays) {
+async function snapshot(client, date, { withDays, issuesOnly }) {
   const quarter = await client.quarter(date);
+  const head = { ok: true, fetchedAt: new Date().toISOString(), quarter: { from: isoDay(quarter.start), until: isoDay(quarter.end) } };
+  if (issuesOnly) return { ...head, issues: toIssues(quarter) };
   const book = await client.addresses();
   const doc = {
-    ok: true,
-    fetchedAt: new Date().toISOString(),
-    quarter: { from: isoDay(quarter.start), until: isoDay(quarter.end) },
+    ...head,
     addresses: [...book.values()].map((a) => ({ tag: a.Tag, address: a.DisplayAddress })),
     entries: toEntries(quarter),
     issues: toIssues(quarter),
@@ -66,7 +68,7 @@ async function apply(planText, execute) {
 async function main() {
   const { values: o, positionals: [cmd, file] } = parseArgs({
     allowPositionals: true,
-    options: { yes: { type: 'boolean' }, days: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, date: { type: 'string' }, out: { type: 'string' } },
+    options: { yes: { type: 'boolean' }, days: { type: 'boolean' }, issues: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, date: { type: 'string' }, out: { type: 'string' } },
   });
   if (o.help || !cmd || cmd === 'help') { console.log(HELP); return EXIT.ok; }
   switch (cmd) {
@@ -85,7 +87,7 @@ async function main() {
       return EXIT.ok;
     }
     case 'snapshot': {
-      const doc = await snapshot((await open()).client, o.date, o.days);
+      const doc = await snapshot((await open()).client, o.date, { withDays: o.days, issuesOnly: o.issues });
       if (o.out) fs.writeFileSync(o.out, JSON.stringify(doc, null, 2), { mode: 0o600 }); // owner-only: it says where you sleep
       emit(doc);
       return EXIT.ok;

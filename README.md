@@ -146,7 +146,8 @@ whereabouts snapshot --date 2027-01-15
 ```
 
 Returns the calendar quarter containing the date. `--out FILE` also saves it (readable
-by the owner only); `--days` adds one row per entry per day.
+by the owner only); `--days` adds one row per entry per day;
+`--issues` returns only `quarter` and `issues`, to see what is still open.
 
 ```json
 {
