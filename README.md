@@ -3,22 +3,6 @@
 File your anti-doping whereabouts in WADA's Athlete Center by telling an AI agent what
 you want, instead of clicking through the website. Unofficial.
 
-## Start here
-
-You do not need to be technical.
-
-1. **Install it.** Ask your AI agent (Claude Code or similar) to "install whereabouts-cli
-   from github.com/jehelmich/whereabouts-cli". Or do it yourself: see [Install](#install).
-2. **Point your agent at this page.** Say: "Read the whereabouts-cli README and help me
-   with my whereabouts." It will take it from there.
-3. **Log in when asked.** A browser window opens with WADA's own login page. You type
-   your password and authenticator code yourself; the agent and the tool never see them.
-4. **Say what you want in plain words.** "I'm at home from the 10th to the 31st, test slot
-   at 7 am, training at the club." The agent shows you what it will enter and waits for
-   your yes.
-5. **Check and submit on the website yourself.** The tool cannot submit a quarter. That
-   last click is always yours.
-
 ## Why this exists
 
 Athletes in a testing pool must tell anti-doping authorities where they sleep, where
@@ -37,6 +21,39 @@ their life to clicking through a web form.
 
 It should not need to exist. An official API with long-lived, athlete-controlled
 access tokens would replace it, and we would welcome that.
+
+## Disclaimer
+
+Unofficial; not affiliated with or endorsed by WADA or any anti-doping organisation.
+
+- **You remain responsible.** The athlete alone is responsible for the accuracy and
+  timeliness of their whereabouts and for the service's terms of use. Check what this
+  tool entered before you submit, on the website.
+- **Errors are at your own risk.** The tool has been tested to the best of my knowledge
+  and ability, but it may contain mistakes. Any wrong, missing or late filing that
+  results from using it, and any consequence of that, remains with you. It comes with
+  no warranty; see [LICENSE](LICENSE).
+- **WADA can change their website at any time**, without notice, and that can break
+  this tool. It checks the service's structure on every run and refuses to write when
+  something it relies on has changed, but that check cannot catch everything.
+- **Maintenance is best effort.** I update it as I notice changes through my own use.
+  I cannot guarantee it stays up to date or keeps working.
+
+## Start here
+
+You do not need to be technical.
+
+1. **Install it.** Ask your AI agent (Claude Code or similar) to "install whereabouts-cli
+   from github.com/jehelmich/whereabouts-cli". Or do it yourself: see [Install](#install).
+2. **Point your agent at this page.** Say: "Read the whereabouts-cli README and help me
+   with my whereabouts." It will take it from there.
+3. **Log in when asked.** A browser window opens with WADA's own login page. You type
+   your password and authenticator code yourself; the agent and the tool never see them.
+4. **Say what you want in plain words.** "I'm at home from the 10th to the 31st, test slot
+   at 7 am, training at the club." The agent shows you what it will enter and waits for
+   your yes.
+5. **Check and submit on the website yourself.** The tool cannot submit a quarter. That
+   last click is always yours.
 
 ## Is it safe?
 
@@ -82,23 +99,6 @@ and each day holds the three entries:
 ![Day view of 8 September with training, time slot and overnight address](docs/site-3-day.jpg)
 
 Nothing was submitted; that stays a person's click on the website.
-
-## Disclaimer
-
-Unofficial; not affiliated with or endorsed by WADA or any anti-doping organisation.
-
-- **You remain responsible.** The athlete alone is responsible for the accuracy and
-  timeliness of their whereabouts and for the service's terms of use. Check what this
-  tool entered before you submit, on the website.
-- **Errors are at your own risk.** The tool has been tested to the best of my knowledge
-  and ability, but it may contain mistakes. Any wrong, missing or late filing that
-  results from using it, and any consequence of that, remains with you. It comes with
-  no warranty; see [LICENSE](LICENSE).
-- **WADA can change their website at any time**, without notice, and that can break
-  this tool. It checks the service's structure on every run and refuses to write when
-  something it relies on has changed, but that check cannot catch everything.
-- **Maintenance is best effort.** I update it as I notice changes through my own use.
-  I cannot guarantee it stays up to date or keeps working.
 
 ---
 
