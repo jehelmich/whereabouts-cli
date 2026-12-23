@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import fs from 'node:fs';
 import * as keychain from './keychain.js';
 import { connect, SessionExpired } from './transport.js';
-import { toDays, toEntries, toIssues, PLAN_SCHEMA } from './model.js';
+import { toAddresses, toDays, toEntries, toIssues, PLAN_SCHEMA } from './model.js';
 import { runPlan } from './apply.js';
 
 const HELP = `whereabouts: read and change WADA Athlete Center whereabouts. Output is always JSON.
@@ -48,7 +48,7 @@ async function snapshot(client, date, { withDays, issuesOnly }) {
   const book = await client.addresses();
   const doc = {
     ...head,
-    addresses: [...book.values()].map((a) => ({ tag: a.Tag, address: a.DisplayAddress })),
+    addresses: toAddresses(book),
     entries: toEntries(quarter),
     issues: toIssues(quarter),
   };

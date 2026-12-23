@@ -188,22 +188,28 @@ whereabouts snapshot --date 2027-01-15
   "fetchedAt": "2026-12-22T11:00:00.000Z",
   "quarter": { "from": "2027-01-01", "until": "2027-03-31" },
   "addresses": [
-    { "tag": "Home", "address": "1 Example Street, Town" },
-    { "tag": "Club", "address": "2 River Road, Town" }
+    { "tag": "Home", "address": "1 Example Street, 12345 Town, Region, Country (XX)",
+      "street": "Example Street", "houseNumber": "1", "door": null, "building": null, "floor": null, "notes": null,
+      "postalCode": "12345", "city": "Town", "region": "Region", "latitude": 0.0, "longitude": 0.0,
+      "favorite": false, "confirmation": "ConfirmedAsIs", "created": "2026-12-07T17:45:27.167Z", "changed": "2026-12-07T17:45:27.168Z" }
   ],
   "entries": [
     { "id": "00000000-0000-0000-0000-000000000000_M_OV_FT_1797355998636_2027_1",
       "type": "overnight", "name": "Home", "from": "2027-01-09", "until": "2027-01-31", "days": 23,
-      "start": "23:00", "end": "05:00", "timezone": "Europe/Berlin", "missingDates": [] },
-    { "id": "00000000-0000-0000-0000-000000000000_M_TR_FT_1797934936962_2027_1",
-      "type": "training", "name": "Club", "from": "2027-01-10", "until": "2027-01-31", "days": 22,
-      "start": null, "end": null, "timezone": null, "missingDates": [] }
+      "start": "23:00", "end": "05:00", "timezone": "Europe/Berlin", "missingDates": [],
+      "address": "1 Example Street, 12345 Town, Region, Country (XX)", "latitude": 0.0, "longitude": 0.0,
+      "toAddress": null, "toLatitude": null, "toLongitude": null, "toTimezone": null,
+      "durationMinutes": 360, "phone": "+00 000 000", "booking": null, "teamEvent": false, "locked": false }
   ],
   "issues": [ { "date": "2027-01-05", "issue": "MISS", "type": "overnight" } ]
 }
 ```
 
-- `addresses[].tag` is what a plan's `address` refers to.
+- The snapshot holds everything the service returns for an address and an entry. A
+  field the service has nothing for is `null`.
+- `addresses[].tag` is what a plan's `address` refers to. The other address fields carry
+  the names a plan uses: `street`, `houseNumber`, `door`, `building`, `floor`, `notes`,
+  `postalCode`. `confirmation` is the service's note on how the location was confirmed.
 - `entries[].id` is the service's own id of the entry. It stays the same between
   snapshots, and it is the only way a plan names an entry to delete.
 - `entries` are the entries as the service stores them. `overnight`, `timeslot` (the
@@ -213,6 +219,12 @@ whereabouts snapshot --date 2027-01-15
   `until`.
 - An entry's `name` is the tag its address had when the entry was made (for travel:
   `"Start / End"`).
+- `address` is the entry's own copy of where it is, with `latitude` and `longitude`.
+  The `to…` fields are filled when it ends somewhere else, which is travel. `phone` and
+  `booking` are as in a plan. `locked` is the service's flag that an entry can no
+  longer be changed.
+- **The means of transport of a travel entry is not returned by the service**, so a
+  snapshot cannot show it.
 - An `overnight` on a date is the night that **starts** that evening.
 - `start` and `end` are local times at the address.
 - `issues` are days the service flags: `MISS` missing, `OVLP` overlap, `INCP` incomplete,

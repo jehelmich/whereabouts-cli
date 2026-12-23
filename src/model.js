@@ -58,9 +58,24 @@ export function toDays(quarter) {
  * One row per entry as the service stores it (a single day, or a series over a date range).
  * `missingDates` lists days inside the range that were removed from the series.
  */
+/** The address book as the service holds it, under the names a plan uses where there is one. */
+export function toAddresses(book) {
+  const text = (v) => (v == null || v === '' ? null : String(v));
+  const number = (v) => (v == null || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
+  const when = (v) => (number(v) == null ? null : new Date(number(v)).toISOString());
+  return [...book.values()].map((a) => ({
+    tag: a.Tag, address: text(a.DisplayAddress),
+    street: text(a.AddressLine1), houseNumber: text(a.AddressLine2), door: text(a.Door), building: text(a.Building), floor: text(a.Floor), notes: text(a.AdditionalInformation),
+    postalCode: text(a.PostalCode), city: text(a.Locality), region: text(a.AdministrativeArea),
+    latitude: number(a.Latitude), longitude: number(a.Longitude),
+    favorite: a.IsFavorite === true, confirmation: text(a.ConfirmationStatus), created: when(a.createdDate), changed: when(a.changedDate),
+  }));
+}
+
 export function toEntries(quarter) {
   const masters = new Map(quarter.events.map((e) => [e.EventUID, e]));
   const groups = new Map();
+  const locked = new Set(quarter.occurrences.filter(({ v }) => v.IsLocked === true || v.IsLocked === 'true').map(({ v }) => v.EventUID));
   for (const { v } of quarter.occurrences) {
     if (!groups.has(v.EventUID)) groups.set(v.EventUID, []);
     groups.get(v.EventUID).push(toDay(v, masters));
@@ -75,7 +90,19 @@ export function toEntries(quarter) {
       const iso = new Date(ms).toISOString().slice(0, 10);
       if (!present.has(iso)) missingDates.push(iso);
     }
-    return { id: days[0].entry, type: first.type, name: first.name, from: first.date, until, days: present.size, start: first.start, end: first.end, timezone: first.timezone, missingDates };
+    // Everything else the service returns for the stored entry. A field it does not hold is null.
+    const m = masters.get(first.entry) ?? {};
+    const text = (v) => (v == null || v === '' ? null : String(v));
+    const number = (v) => (v == null || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
+    const elsewhere = text(m.EndAddress) && m.EndAddress !== m.StartAddress; // ends somewhere other than where it starts
+    return {
+      id: first.entry, type: first.type, name: first.name, from: first.date, until, days: present.size, start: first.start, end: first.end, timezone: first.timezone, missingDates,
+      address: text(m.StartAddress), latitude: number(m.StartLatitude), longitude: number(m.StartLongitude),
+      toAddress: elsewhere ? text(m.EndAddress) : null, toLatitude: elsewhere ? number(m.EndLatitude) : null, toLongitude: elsewhere ? number(m.EndLongitude) : null,
+      toTimezone: elsewhere ? text(m.TimezoneEnd) : null,
+      durationMinutes: number(m.Duration), phone: text(m.ExtraInformation), booking: text(m.ReservationNumber),
+      teamEvent: m.IsTeamEvent === true || m.IsTeamEvent === 'true', locked: locked.has(first.entry),
+    };
   }).sort((a, b) => a.from.localeCompare(b.from) || a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
 }
 

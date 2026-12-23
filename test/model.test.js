@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toDays, toEntries, toIssues, checkPlan, quartersNeeded, preflight, describeStep, quarterKey, PLAN_SCHEMA } from '../src/model.js';
+import { toAddresses, toDays, toEntries, toIssues, checkPlan, quartersNeeded, preflight, describeStep, quarterKey, PLAN_SCHEMA } from '../src/model.js';
 
 const occ = (type, name, y, m, d, start, end) => ({ v: { EventUID: `${type}-${name}`, EventType: type, Description: name, FilterStartInt: `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`, StartGeoDate: Date.UTC(y, m - 1, d, start ? 22 : 0), DisplayStartHour: start ?? '00:00', DisplayEndHour: end ?? '00:00', StartTimezoneName: 'Europe/Berlin' } });
 const quarter = {
@@ -163,5 +163,23 @@ test('training is all-day unless it is given times', () => {
   const row = (timed) => ({ v: { ...occ('Training', timed ? 'Gym' : 'Club', 2027, 2, 10).v, DisplayStartHour: timed ? '09:00' : '00:00', DisplayEndHour: timed ? '11:30' : '00:00', IsTimeSpecified: timed } });
   const [allDay, timed] = toEntries({ events: [], flags: [], occurrences: [row(false), row(true)] });
   assert.deepEqual([allDay.start, allDay.end, timed.start, timed.end], [null, null, '09:00', '11:30']);
+});
+
+test('a snapshot carries everything the service holds for an entry and an address', () => {
+  const master = { EventUID: 'Transit-Home / Club', StartAddress: '1 Example Street, Town', EndAddress: '2 River Road, Town', StartLatitude: '51.5', StartLongitude: '7.4', EndLatitude: '48.2', EndLongitude: '11.5',
+    TimezoneStart: 'Europe/London', TimezoneEnd: 'Europe/Berlin', Duration: '390', ReservationNumber: 'ABC123', ExtraInformation: '', IsTeamEvent: false };
+  const row = { v: { ...occ('Transit', 'Home / Club', 2027, 2, 9, '15:30', '22:00').v, IsLocked: true } };
+  const [travel] = toEntries({ events: [master], flags: [], occurrences: [row] });
+  assert.deepEqual([travel.address, travel.toAddress, travel.latitude, travel.toLongitude, travel.timezone, travel.toTimezone], ['1 Example Street, Town', '2 River Road, Town', 51.5, 11.5, 'Europe/London', 'Europe/Berlin']);
+  assert.deepEqual([travel.durationMinutes, travel.booking, travel.phone, travel.teamEvent, travel.locked], [390, 'ABC123', null, false, true]);
+  // An entry that ends where it starts has no destination; one the service says nothing more about has nulls.
+  const [night] = toEntries({ events: [{ EventUID: 'Overnight-Home', StartAddress: 'A', EndAddress: 'A', ExtraInformation: '+00 000' }], flags: [], occurrences: [occ('Overnight', 'Home', 2027, 2, 9, '23:00', '05:00')] });
+  assert.deepEqual([night.toAddress, night.toTimezone, night.phone, night.locked], [null, null, '+00 000', false]);
+  assert.deepEqual([toEntries(quarter)[1].address, toEntries(quarter)[1].durationMinutes], [null, null]);
+
+  const book = new Map([['Home', { Tag: 'Home', DisplayAddress: '1 Example Street, 12345 Town', AddressLine1: 'Example Street', AddressLine2: '1', Door: null, Building: '', Floor: '2', AdditionalInformation: 'Back door',
+    PostalCode: '12345', Locality: 'Town', AdministrativeArea: 'Region', Latitude: '51.5', Longitude: '7.4', IsFavorite: true, ConfirmationStatus: 'ConfirmedAsIs', createdDate: Date.UTC(2026, 11, 7), changedDate: null }]]);
+  assert.deepEqual(toAddresses(book), [{ tag: 'Home', address: '1 Example Street, 12345 Town', street: 'Example Street', houseNumber: '1', door: null, building: null, floor: '2', notes: 'Back door',
+    postalCode: '12345', city: 'Town', region: 'Region', latitude: 51.5, longitude: 7.4, favorite: true, confirmation: 'ConfirmedAsIs', created: '2026-12-07T00:00:00.000Z', changed: null }]);
 });
 
