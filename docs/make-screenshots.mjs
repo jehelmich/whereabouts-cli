@@ -30,7 +30,7 @@ const plan = [
   { action: 'add', type: 'timeslot', address: 'Home', from: '2027-01-10', until: '2027-01-12', start: '07:00', end: '08:00' },
   { action: 'add', type: 'training', address: 'Club', from: '2027-01-10', until: '2027-01-12' },
 ];
-const wrong = [{ action: 'add', type: 'training', address: 'Clubb', from: '2027-01-10' }, { action: 'delete', type: 'overnight', name: 'Home', date: '2027-02-01', scope: 'all' }];
+const wrong = [{ action: 'add', type: 'training', address: 'Clubb', from: '2027-01-10' }, { action: 'delete', id: 'uid-Overnight-Home', date: '2027-02-01', scope: 'all' }];
 
 const shots = [
   ['1-check', 'whereabouts apply plan.json --stage', json((await runPlan(client, plan, false)).doc)],

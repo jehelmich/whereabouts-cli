@@ -7,7 +7,7 @@ import { fakeBackend, sessionData } from './fake-backend.js';
 const setup = (quirks, data = sessionData()) => { const b = fakeBackend(quirks); return { b, client: new Client(b.post, '1', data) }; };
 const writes = (b) => b.state.calls.filter((c) => c.operationId === OPS.saveEntry || c.operationId === OPS.deleteEntry).length;
 const plan = [
-  { action: 'delete', type: 'training', name: 'Club', date: '2027-01-10', scope: 'all' },
+  { action: 'delete', id: 'uid-Training-Club', date: '2027-01-10', scope: 'all' },
   { action: 'add', type: 'training', address: 'Club', from: '2027-01-10', until: '2027-01-12' },
   { action: 'add', type: 'overnight', address: 'Home', from: '2027-01-10', start: '23:00', end: '05:00' },
 ];
@@ -94,7 +94,7 @@ test('an address that cannot be pinned down blocks the whole plan before the fir
     const { b, client } = setup();
     b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, 10));
     const { outcome, doc } = await runPlan(client, [
-      { action: 'delete', type: 'training', name: 'Club', date: '2027-01-10', scope: 'all' },
+      { action: 'delete', id: 'uid-Training-Club', date: '2027-01-10', scope: 'all' },
       { action: 'add_address', tag: 'Course', country: 'Germany', city: 'Twin', street: 'River Road' },
       { action: 'add', type: 'training', address: 'Course', from: '2027-01-10' },
     ], execute);

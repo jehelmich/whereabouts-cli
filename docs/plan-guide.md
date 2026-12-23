@@ -14,8 +14,8 @@ written.
    whereabouts snapshot --date 2027-01-15
    ```
 
-   Note the address `tag`s and the entry `name`s. Plans refer to both by exactly these
-   words, capital letters included.
+   Note the `tag` of each address and the `id` of each entry you want to remove. A plan
+   names an address by its tag, capital letters included, and an entry by its id.
 
 2. Write the plan and save it, for example as `plan.json`.
 
@@ -47,16 +47,16 @@ Steps run in the order written, and the check in step 3 follows the same order.
   above every `add` that uses its tag. From the next step on, the new tag can be used.
 - **Renames count from the next step.** After `edit_address` with `newTag`, later steps
   must use the new tag; the old one is gone.
-- **Deletes see what earlier steps did.** The check plays the plan through in order on a
-  copy of your account. A delete must match exactly one entry at the moment it runs, so
-  it can remove an entry an earlier step added, and cannot remove one an earlier step
-  already deleted.
-- **In-between states are fine.** The tool does not judge whether the result is
-  compliant. Two overnights on one day, a missing time slot, a slot of the wrong length:
-  the service stores these and lists them as issues, and `whereabouts snapshot --issues`
-  shows them. Only what would fail outright stops a plan.
+- **Deletes need an id from a snapshot.** So take the snapshot first. An entry your plan
+  adds has no id until it is saved; to remove it again, take a new snapshot. An entry
+  deleted by an earlier step is gone for later steps.
+- **The tool does not judge the result.** Two overnights on one day, a missing time
+  slot, a slot of the wrong length, an end time before the start: the tool sends what
+  you wrote. The service either stores it and lists an issue, which
+  `whereabouts snapshot --issues` shows, or refuses it, and you get its message. Only
+  what cannot be sent at all is stopped beforehand.
 - **The whole plan is checked before the first step is saved.** A wrong tag, an address
-  that cannot be found or a delete that matches nothing stops it with nothing changed.
+  that cannot be found or an id that is not there stops it with nothing changed.
 - **If a step still fails while running, the plan stops.** Nothing is undone: the steps
   before it are saved and stay saved. The failed step shows the reason, in the service's
   own words where it gave any, and the output's `remaining` is the failed step plus all
@@ -72,7 +72,7 @@ address, a journey, and one competition day:
   { "action": "add_address", "tag": "Home", "country": "Germany", "city": "Berlin", "street": "Unter den Linden", "postalCode": "10117", "houseNumber": "1" },
   { "action": "add_address", "tag": "Regatta course", "country": "Germany", "city": "Brandenburg an der Havel", "street": "An der Regattastrecke", "houseNumber": "1" },
 
-  { "action": "delete", "type": "overnight", "name": "Flat", "date": "2027-01-10", "scope": "following" },
+  { "action": "delete", "id": "00000000-0000-0000-0000-000000000000_M_OV_FT_1797934934285_2027_1", "date": "2027-01-10", "scope": "following" },
 
   { "action": "add", "type": "overnight", "address": "Home", "from": "2027-01-10", "until": "2027-01-31", "start": "23:00", "end": "05:00" },
   { "action": "add", "type": "timeslot", "address": "Home", "from": "2027-01-10", "until": "2027-01-31", "start": "07:00", "end": "08:00" },
@@ -101,7 +101,9 @@ whereabouts apply '{"action":"add","type":"training","address":"Home","from":"20
 - The tool sends times as you give them. The anti-doping rules ask for one 60-minute
   slot a day between 05:00 and 23:00; keeping to that is up to you.
 - An entry cannot cross from one calendar quarter into the next (quarters start on
-  1 January, 1 April, 1 July, 1 October). Write one step for each quarter.
+  1 January, 1 April, 1 July, 1 October); the service refuses it. Write one step for
+  each quarter.
+- Entry ids are long. Copy them from the snapshot; never type or shorten one.
 
 ## `add`: a new entry
 
@@ -122,8 +124,8 @@ What each type needs:
 | `overnight` | `start` and `end` | yes | `from` is the evening the night starts; `end` may be the next morning |
 | `timeslot` | `start` and `end` | yes | The 60-minute testing slot; the length is yours to get right |
 | `training` | none; it is all-day | yes | |
-| `competition` | `start` and `end` | no, one step per day | Shown under the tag of its address; it has no title of its own |
-| `travel` | `start` and `end`, same day | no | Needs `to` and `transport` |
+| `competition` | `start` and `end` | one step per day, see below | Shown under the tag of its address; it has no title of its own |
+| `travel` | `start` and `end` | one step per day, see below | Needs `to` and `transport` |
 
 **Overnight.** The night of 10 January, from 23:00 until 05:00 on the 11th, is `from`
 10 January:
@@ -144,7 +146,8 @@ What each type needs:
 { "action": "add", "type": "training", "address": "Home", "from": "2027-01-10", "until": "2027-01-31" }
 ```
 
-**Competition.** One step per day, no `until`. A three-day regatta is three steps:
+**Competition.** Write one step per day, without `until`. A three-day regatta is three
+steps:
 
 ```json
 [
@@ -154,43 +157,55 @@ What each type needs:
 ]
 ```
 
-**Travel.** One day, from `address` to `to`. It must end later on the same day than it
-starts: the service refuses a journey that runs past midnight, and a journey over
-several days cannot be entered with this tool. Enter those on the website. `transport` is `plane`, `train`, `boat` or
-`other`. `booking` is optional: a booking reference or flight number.
+**Travel.** From `address` to `to`, on one day. `transport` is `plane`, `train`, `boat`
+or `other`. `booking` is optional: a booking reference or flight number.
 
 ```json
 { "action": "add", "type": "travel", "address": "Home", "to": "Regatta course", "transport": "plane", "booking": "ABC123", "from": "2027-01-09", "start": "15:30", "end": "22:00" }
 ```
 
+**Competition and travel over several days.** The tool does not stop you, but this is
+what the service did when it was tried on 23 December 2026. It may change.
+
+- With `until`, the service stored one entry for each day, and each of them ran from its
+  own start to the end time on the last day of the range, so they overlapped. That is
+  why the examples above use one step per day.
+- A journey that ends at or before its start time, such as 22:00 to 01:30, was refused:
+  "Event duration is not long enough. Minimum duration is 30 minutes."
+- The website has a "Multi-Day" choice for one event over several days. This tool cannot
+  send that yet. Enter such an event on the website.
+
 ## `delete`: remove an entry
 
 | Field | Needed | Meaning |
 |---|---|---|
-| `type` | yes | As for `add` |
-| `name` | yes | The entry's `name` from the snapshot |
-| `date` | yes | A day the entry is listed on. For an overnight: the evening it starts |
+| `id` | yes | The entry's `id` from a snapshot |
 | `scope` | yes | `this`, `following` or `all` |
+| `date` | with `this` and `following` | The day meant. For an overnight: the evening it starts |
+| `type`, `name` | no | A cross-check. If given, they must be what the snapshot shows for that id |
 
 - `this`: that one day. The rest of the entry stays, with a gap.
 - `following`: that day and every later day of the same entry. Earlier days stay.
-- `all`: the whole entry, every day of it.
+- `all`: the whole entry, every day of it. No `date` needed.
 
-Exactly one entry must match `type`, `name` and `date`, or the plan is blocked.
+The id alone decides which entry is removed. `type` and `name` change nothing about
+that; they are there so that a plan can be read, and so that an id copied from the wrong
+line is caught: if they do not fit the entry, the plan is blocked.
 
 ```json
 [
-  { "action": "delete", "type": "training", "name": "Gym", "date": "2027-02-14", "scope": "this" },
-  { "action": "delete", "type": "overnight", "name": "Flat", "date": "2027-03-01", "scope": "following" },
-  { "action": "delete", "type": "timeslot", "name": "Flat", "date": "2027-02-01", "scope": "all" }
+  { "action": "delete", "id": "00000000-0000-0000-0000-000000000000_M_TR_FT_1797934940494_2027_1", "date": "2027-02-14", "scope": "this" },
+  { "action": "delete", "id": "00000000-0000-0000-0000-000000000000_M_OV_FT_1797934938276_2027_1", "date": "2027-03-01", "scope": "following" },
+  { "action": "delete", "id": "00000000-0000-0000-0000-000000000000_M_TI_FT_1797934939348_2027_1", "scope": "all", "type": "timeslot", "name": "Flat" }
 ]
 ```
+
+Ids belong to your account and to one entry. The ones on this page are made up.
 
 There is no "change" step. To change an entry, delete it and add the new one.
 
 An entry's `name` is the tag its address had when the entry was made. Renaming or
-deleting the address later does not change the entry, so use the `name` the snapshot
-shows.
+deleting the address later does not change the entry.
 
 ## `add_address`: a new address
 
@@ -251,6 +266,8 @@ so nothing has been saved. Then repeat the step with more detail:
 | `newTag` | no | Its new name |
 | `houseNumber`, `door`, `building`, `floor`, `notes` | no | New value; `""` clears it |
 
+Give only what should change.
+
 ```json
 { "action": "edit_address", "tag": "Home", "newTag": "Parents", "houseNumber": "24", "floor": "" }
 ```
@@ -273,9 +290,10 @@ Entries made with that address stay as they are.
 | `no address tagged "X"` | Check the spelling against the snapshot, or add the address in an earlier step |
 | `an address tagged "X" already exists` | Choose another tag, or drop the step |
 | `the quarter of … cannot be read` | The service has not opened that quarter yet, or the date is too far back |
-| `0 entries match …` | Check `type`, `name` and `date` against the snapshot. For an overnight, use the evening it starts |
-| `2 entries match …` | Two entries share that type, name and day; delete one on the website |
-| `covers a single day` | Travel and competition: remove `until`, one step per day |
+| `no entry with this id …` | Take a new snapshot and copy the `id` again. An entry deleted earlier, also by an earlier step, is gone |
+| `the entry has no day on …` | The message shows the days the entry runs. For an overnight, use the evening it starts |
+| `the id points to …` | `type` or `name` in the step do not fit the entry. Check which entry you meant |
+| `date is required with scope …` | Say which day: `this` and `following` need a `date` |
 | `cannot cross a calendar quarter` | Split the step at the quarter boundary. The service refuses such an entry |
 | `The service refused this: …` | The service's own message for that step. Correct the step and run `remaining` |
 | `start and end are required` | Add both times as `HH:MM` |

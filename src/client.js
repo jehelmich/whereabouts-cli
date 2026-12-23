@@ -96,6 +96,15 @@ export function structureProblems(sessionData) {
 
 export class BackendError extends Error {}
 
+/**
+ * A date in the quarter an entry id belongs to, or null. The ids the service gives end in the year
+ * and the quarter ("…_2027_1"); when one does not, the caller has to give a date instead.
+ */
+export function quarterOfEntryId(id) {
+  const m = /_(\d{4})_([1-4])$/.exec(String(id));
+  return m ? `${m[1]}-${String(Number(m[2]) * 3 - 2).padStart(2, '0')}-01` : null;
+}
+
 /** What the service itself said in an answer, word for word: field messages of a refusal, or an error description. */
 function serviceWords(json) {
   const fields = (json?.datavalidation ?? []).flatMap((d) => d.errorFields ?? []).map((f) => `${f.name}: ${f.message}`);
@@ -416,12 +425,12 @@ export class Client {
     const fromMs = dayMs(spec.from);
     const untilMs = dayMs(spec.until ?? spec.from);
     if (untilMs < fromMs) throw new Error('until is before from');
-    // Travel and competition are single events with a free start and end time. Sent as a range, the
-    // service repeats the event daily AND stretches every repeat over the whole range (seen for both
-    // types). The service also has a "Multi-Day" mode (SelectionMode SE) for one event over several
-    // days; it wants the chosen days in a form this client has not observed, so it is not used.
-    const single = travel || spec.type === 'Competition';
-    if (single && untilMs !== fromMs) throw new Error(`A ${travel ? 'travel' : 'competition'} entry covers a single day; add one per day`);
+    // Travel and competition on one day are sent as single events with a free start and end time.
+    // Given `until`, they are sent as a range like the other types. Observed 2026-12-23: the service
+    // then stores one entry per day, each stretched over the whole range. That is the service's
+    // doing and may change, so it is documented, not refused. The service also has a "Multi-Day"
+    // mode (SelectionMode SE) whose day selection this client has not observed; it is not used.
+    const single = (travel || spec.type === 'Competition') && untilMs === fromMs;
     if (travel && !(spec.toAddressTag && TRANSPORT.includes(spec.transport))) throw new Error(`A travel entry needs a destination address and a transport: ${TRANSPORT.join(', ')}`);
 
     const origin = await this.#place(spec.addressTag);
@@ -486,28 +495,28 @@ export class Client {
   async delete(spec) {
     this.#assertStructure();
     if (!['this', 'following', 'all'].includes(spec.scope)) throw new Error('scope must be "this", "following" or "all"');
-    dayMs(spec.date); // validates the date
-    const dateInt = spec.date.replaceAll('-', '');
-    const q = await this.quarter(spec.date);
-    const matches = q.occurrences.filter((o) => o.v.EventType === spec.type && o.v.Description === spec.name && String(o.v.FilterStartInt) === dateInt);
-    if (matches.length !== 1) throw new Error(`Refusing to delete: ${matches.length} entries match ${spec.type} "${spec.name}" on ${spec.date} (need exactly 1)`);
-    const o = matches[0];
+    const quarterDate = spec.date ?? quarterOfEntryId(spec.id);
+    if (!quarterDate) throw new Error(`Entry id "${spec.id}" does not say which quarter it is in; give a date`);
+    if (spec.scope !== 'all' && !spec.date) throw new Error(`scope "${spec.scope}" needs the date of the day meant`);
+    const q = await this.quarter(quarterDate);
+    const before = q.occurrences.filter((x) => x.v.EventUID === spec.id).sort((a, b) => Number(a.v.FilterStartInt) - Number(b.v.FilterStartInt));
+    if (before.length === 0) throw new Error(`Refusing to delete: no entry with id "${spec.id}" in the quarter of ${quarterDate}`);
+    const dateInt = spec.date ? spec.date.replaceAll('-', '') : String(before[0].v.FilterStartInt);
+    const o = before.find((x) => String(x.v.FilterStartInt) === dateInt);
+    if (!o) throw new Error(`Refusing to delete: entry "${spec.id}" has no day on ${spec.date}`);
     await this.call(OPS.deleteEntry,
       { CalendarDisplayEvent: { guid: o.obj.guid }, IsSingleDelete: { value: spec.scope === 'this' }, IsAllEntries: { value: spec.scope === 'all' }, Athlete: { guid: this.athlete } },
       { changes: { [o.obj.guid]: o.changes, [q.helper.guid]: q.helperChanges }, objects: [o.obj, q.helper] });
-    const after = await this.quarter(spec.date);
     // The quarter is read again: the day itself must be gone, and the rest of the entry must be what the scope promises.
-    const sameEntry = after.occurrences.filter((x) => x.v.EventUID === o.v.EventUID);
-    const still = after.occurrences.some((x) => x.v.EventType === spec.type && x.v.Description === spec.name && String(x.v.FilterStartInt) === dateInt);
-    if (still) throw new BackendError('Delete was accepted but the entry is still there; nothing more was attempted');
-    const later = sameEntry.filter((x) => String(x.v.FilterStartInt) > dateInt).length;
-    const earlier = sameEntry.length - later;
-    const before = q.occurrences.filter((x) => x.v.EventUID === o.v.EventUID);
+    const after = (await this.quarter(quarterDate)).occurrences.filter((x) => x.v.EventUID === spec.id);
+    if (after.some((x) => String(x.v.FilterStartInt) === dateInt)) throw new BackendError('Delete was accepted but the entry is still there; nothing more was attempted');
+    const later = after.filter((x) => String(x.v.FilterStartInt) > dateInt).length;
+    const earlier = after.length - later;
     const earlierBefore = before.filter((x) => String(x.v.FilterStartInt) < dateInt).length;
-    const wrong = spec.scope === 'all' ? sameEntry.length > 0
+    const wrong = spec.scope === 'all' ? after.length > 0
       : spec.scope === 'following' ? later > 0 || earlier !== earlierBefore
-        : sameEntry.length !== before.length - 1;
+        : after.length !== before.length - 1;
     if (wrong) throw new BackendError(`Deleted, but not as asked: ${earlier} earlier and ${later} later day(s) of the entry remain; re-read and correct`);
-    return { deleted: true, remainingDays: sameEntry.length };
+    return { deleted: true, remainingDays: after.length };
   }
 }

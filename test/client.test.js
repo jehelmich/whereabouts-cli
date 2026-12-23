@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Client, OPS, dayMs, structureProblems } from '../src/client.js';
+import { Client, OPS, dayMs, structureProblems, quarterOfEntryId } from '../src/client.js';
 import { fakeBackend, sessionData } from './fake-backend.js';
 
 const DAY = 86400000;
@@ -22,7 +22,7 @@ test('no write is sent when the service has changed', async () => {
   const b = fakeBackend();
   const c = client(b, sessionData({ dropOperation: OPS.deleteEntry }));
   await assert.rejects(c.add({ type: 'Training', addressTag: 'Club', from: '2027-01-10' }), /has changed, so nothing was written/);
-  await assert.rejects(c.delete({ type: 'Training', name: 'Club', date: '2027-01-10', scope: 'this' }), /has changed/);
+  await assert.rejects(c.delete({ id: 'uid-Training-Club', date: '2027-01-10', scope: 'this' }), /has changed/);
   assert.equal(b.state.calls.length, 0);
 });
 
@@ -59,36 +59,46 @@ test('a rejected save is reported as not saved', async () => {
   await assert.rejects(client(b).add({ type: 'Training', addressTag: 'Club', from: '2027-01-10' }), /The service refused this: StartDate: Please enter a valid start date/);
 });
 
-test('delete needs exactly one match and verifies by reading again', async () => {
+test('delete goes by the entry id and verifies by reading again', async () => {
   const b = fakeBackend();
   const c = client(b);
   for (let d = 10; d <= 12; d++) b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, d));
-  await assert.rejects(c.delete({ type: 'Training', name: 'Club', date: '2027-01-20', scope: 'this' }), /0 entries match/);
-  b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, 10)); // a duplicate on the same day
-  await assert.rejects(c.delete({ type: 'Training', name: 'Club', date: '2027-01-10', scope: 'this' }), /2 entries match/);
+  await assert.rejects(c.delete({ id: 'uid-Training-Gym', date: '2027-01-10', scope: 'all' }), /no entry with id "uid-Training-Gym"/);
+  await assert.rejects(c.delete({ id: 'uid-Training-Club', date: '2027-01-20', scope: 'this' }), /has no day on 2027-01-20/);
+  await assert.rejects(c.delete({ id: 'uid-Training-Club', scope: 'this' }), /does not say which quarter|needs the date/);
   assert.equal(b.state.calls.filter((x) => x.operationId === OPS.deleteEntry).length, 0);
 
-  await c.delete({ type: 'Training', name: 'Club', date: '2027-01-11', scope: 'this' });
-  assert.equal(b.state.occurrences.length, 3);
+  await c.delete({ id: 'uid-Training-Club', date: '2027-01-11', scope: 'this' });
+  assert.equal(b.state.occurrences.length, 2);
   const sent = b.state.calls.find((x) => x.operationId === OPS.deleteEntry).params;
   assert.deepEqual([sent.IsSingleDelete.value, sent.IsAllEntries.value], [true, false]);
+});
+
+test('an id that ends in year and quarter needs no date to delete the whole entry', async () => {
+  assert.deepEqual(['abc_M_TR_FT_1797934940494_2027_1', 'x_2027_3', 'x_2027_4', 'uid-Training-Club', 'x_2027_5'].map(quarterOfEntryId), ['2027-01-01', '2027-07-01', '2027-10-01', null, null]);
+  const b = fakeBackend();
+  b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, 10));
+  b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, 11));
+  for (const o of b.state.occurrences) o.EventUID = 'abc_M_TR_FT_1_2027_1';
+  assert.deepEqual(await client(b).delete({ id: 'abc_M_TR_FT_1_2027_1', scope: 'all' }), { deleted: true, remainingDays: 0 });
+  assert.equal(b.state.occurrences.length, 0);
 });
 
 test('delete with scope all removes the series; an ignored delete is reported', async () => {
   const b = fakeBackend();
   for (let d = 10; d <= 12; d++) b.addOccurrence('Timeslot', 'Home', Date.UTC(2027, 0, d, 6), '07:00', '08:00');
-  await client(b).delete({ type: 'Timeslot', name: 'Home', date: '2027-01-10', scope: 'all' });
+  await client(b).delete({ id: 'uid-Timeslot-Home', date: '2027-01-10', scope: 'all' });
   assert.equal(b.state.occurrences.length, 0);
 
   const stuck = fakeBackend({ deleteDoesNothing: true });
   stuck.addOccurrence('Training', 'Club', Date.UTC(2027, 0, 10));
-  await assert.rejects(client(stuck).delete({ type: 'Training', name: 'Club', date: '2027-01-10', scope: 'this' }), /still there/);
+  await assert.rejects(client(stuck).delete({ id: 'uid-Training-Club', date: '2027-01-10', scope: 'this' }), /still there/);
 });
 
 test('delete with scope following removes that day and later days of the same entry only', async () => {
   const b = fakeBackend();
   for (let d = 10; d <= 14; d++) b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, d));
-  const result = await client(b).delete({ type: 'Training', name: 'Club', date: '2027-01-12', scope: 'following' });
+  const result = await client(b).delete({ id: 'uid-Training-Club', date: '2027-01-12', scope: 'following' });
   assert.deepEqual(result, { deleted: true, remainingDays: 2 });
   assert.deepEqual(b.state.occurrences.map((o) => o.FilterStartInt), ['20270110', '20270111']);
   const sent = b.state.calls.find((x) => x.operationId === OPS.deleteEntry).params;
@@ -98,7 +108,7 @@ test('delete with scope following removes that day and later days of the same en
 test('a delete that removed more or less than its scope is reported', async () => {
   const b = fakeBackend({ followingDeletesAll: true });
   for (let d = 10; d <= 14; d++) b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, d));
-  await assert.rejects(client(b).delete({ type: 'Training', name: 'Club', date: '2027-01-12', scope: 'following' }), /not as asked: 0 earlier and 0 later/);
+  await assert.rejects(client(b).delete({ id: 'uid-Training-Club', date: '2027-01-12', scope: 'following' }), /not as asked: 0 earlier and 0 later/);
 });
 
 test('rows from another quarter are never returned (the stale-read trap)', async () => {
@@ -168,15 +178,16 @@ test('an address is renamed and its details changed in place, then deleted', asy
   assert.deepEqual([...(await c.addresses()).keys()], ['Club']);
 });
 
-test('a competition is sent as a single-day event, never as a range', async () => {
+test('a competition on one day is sent as a single event; with until it is sent as a range, as written', async () => {
   const b = fakeBackend();
   const c = client(b);
-  // As a range, the service repeats the event daily and stretches each repeat over the whole range.
-  await assert.rejects(c.add({ type: 'Competition', addressTag: 'Club', from: '2027-01-09', until: '2027-01-10', start: '08:00', end: '18:00' }), /single day; add one per day/);
+  const sent = () => { const save = b.state.calls.findLast((x) => x.operationId === OPS.saveEntry); return save.changes[save.params.CalendarEvent.guid]; };
   await c.add({ type: 'Competition', addressTag: 'Club', from: '2027-01-09', start: '08:00', end: '18:00' });
-  const save = b.state.calls.find((x) => x.operationId === OPS.saveEntry);
-  const draft = save.changes[save.params.CalendarEvent.guid];
-  assert.deepEqual([draft.UntilDate.value, draft.SelectionMode, draft.IsTimeSpecified], [Date.UTC(2027, 0, 9), undefined, undefined]);
+  assert.deepEqual([sent().UntilDate.value, sent().SelectionMode, sent().IsTimeSpecified], [Date.UTC(2027, 0, 9), undefined, undefined]);
+  // What the service makes of a range is its own business; the client does not refuse it.
+  await c.add({ type: 'Competition', addressTag: 'Club', from: '2027-01-12', until: '2027-01-13', start: '08:00', end: '18:00' });
+  assert.equal(sent().SelectionMode.value, 'FT');
+  assert.ok(sent().UntilDate.value > Date.UTC(2027, 0, 13));
 });
 
 test('same-named places are told apart by street and postal code, or the address is refused', async () => {

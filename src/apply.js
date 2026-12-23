@@ -1,7 +1,7 @@
 // Carries out a plan: check its shape, check it against the account, then (only if asked) run it.
 // Takes a client and returns a result document; it does no input or output of its own.
 
-import { toPlanDays, checkPlan, quartersNeeded, quarterKey, preflight, describeStep } from './model.js';
+import { toDays, checkPlan, quartersNeeded, quarterKey, preflight, describeStep } from './model.js';
 import { BackendError } from './client.js';
 
 /**
@@ -27,7 +27,7 @@ export async function runPlan(client, plan, execute) {
   const closed = new Map(); // quarters the service will not open, e.g. one too far ahead
   for (const date of quartersNeeded(steps)) {
     try {
-      days.push(...toPlanDays(await client.quarter(date)));
+      days.push(...toDays(await client.quarter(date)));
     } catch (e) {
       if (!(e instanceof BackendError)) throw e;
       closed.set(quarterKey(date), e.message);

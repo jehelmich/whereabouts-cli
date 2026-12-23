@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toDays, toPlanDays, toEntries, toIssues, checkPlan, quartersNeeded, preflight, describeStep, quarterKey, PLAN_SCHEMA } from '../src/model.js';
+import { toDays, toEntries, toIssues, checkPlan, quartersNeeded, preflight, describeStep, quarterKey, PLAN_SCHEMA } from '../src/model.js';
 
 const occ = (type, name, y, m, d, start, end) => ({ v: { EventUID: `${type}-${name}`, EventType: type, Description: name, FilterStartInt: `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`, StartGeoDate: Date.UTC(y, m - 1, d, start ? 22 : 0), DisplayStartHour: start ?? '00:00', DisplayEndHour: end ?? '00:00', StartTimezoneName: 'Europe/Berlin' } });
 const quarter = {
@@ -13,6 +13,7 @@ test('entries follow the service\'s own series and report removed days', () => {
   const entries = toEntries(quarter);
   assert.deepEqual(entries.map((e) => [e.type, e.from, e.until, e.days, e.missingDates]), [['overnight', '2027-01-31', '2027-02-03', 3, ['2027-02-02']], ['training', '2027-02-01', '2027-02-01', 1, []]]);
   assert.equal(entries[1].start, null); // training is all-day
+  assert.deepEqual(entries.map((e) => e.id), ['Overnight-Home', 'Training-Club']); // the service's own id, used to delete
 });
 
 test('times carry the entry\'s own time zone; issues use ISO dates', () => {
@@ -35,14 +36,14 @@ test('preflight checks a plan against the account without writing', () => {
   const { steps } = checkPlan([
     { action: 'add', type: 'training', address: 'Nowhere', from: '2027-02-01' },
     { action: 'add', type: 'training', address: 'Club', from: '2027-02-04' },
-    { action: 'delete', type: 'overnight', name: 'Home', date: '2027-02-01', scope: 'all' },
-    { action: 'delete', type: 'overnight', name: 'Home', date: '2027-02-02', scope: 'this' },
+    { action: 'delete', id: 'Overnight-Home', date: '2027-02-01', scope: 'all' },
+    { action: 'delete', id: 'Overnight-Home', date: '2027-02-02', scope: 'this' },
   ]);
   assert.deepEqual(quartersNeeded(steps), ['2027-02-02']);
   const result = preflight(steps, new Set(['Home', 'Club']), toDays(quarter));
   assert.match(result[0], /no address tagged "Nowhere"; known tags: Home, Club/);
   assert.deepEqual([result[1], result[2]], [null, null]);
-  assert.match(result[3], /0 entries match overnight "Home" on 2027-02-02/);
+  assert.match(result[3], /no entry with this id/); // the step before deleted it
 });
 
 test('the published schema names the same actions and types the checker accepts', () => {
@@ -51,7 +52,8 @@ test('the published schema names the same actions and types the checker accepts'
   for (const action of Object.keys(byAction)) assert.ok(checkPlan([{ action: 'nope' }]).problems.some((p) => p.includes(`"${action}"`)), action); // the error lists every action
   const extra = { training: {}, travel: { start: '07:00', end: '08:00', to: 'B', transport: 'train' } };
   for (const type of add.properties.type.enum) assert.deepEqual(checkPlan([{ action: 'add', type, address: 'A', from: '2027-01-01', ...(extra[type] ?? { start: '07:00', end: '08:00' }) }]).problems, []);
-  for (const type of del.properties.type.enum) assert.deepEqual(checkPlan([{ action: 'delete', type, name: 'A', date: '2027-01-01', scope: 'this' }]).problems, []);
+  for (const type of del.properties.type.enum) assert.deepEqual(checkPlan([{ action: 'delete', id: 'x', type, name: 'A', date: '2027-01-01', scope: 'this' }]).problems, []);
+  assert.deepEqual(del.required, ['action', 'id', 'scope']);
 });
 
 test('plan check reports every problem and blocks unsupported adds', () => {
@@ -59,7 +61,7 @@ test('plan check reports every problem and blocks unsupported adds', () => {
     { action: 'add', type: 'overnight', address: 'Home', from: '2027-01-09', until: '2027-01-01', start: '23:00', end: '05:00' },
     { action: 'add', type: 'training', address: 'Club', from: '2027-01-09', start: '09:00', end: '10:00' },
     { action: 'add', type: 'travel', address: 'Home', from: '2027-01-09', start: '15:30', end: '22:00', transport: 'car' },
-    { action: 'delete', type: 'timeslot', name: 'Home', date: '2027-13-01', scope: 'future' },
+    { action: 'delete', id: 'x', date: '2027-13-01', scope: 'future' },
     { action: 'submit' },
   ]);
   assert.match(problems.join('\n'), /Step 1: until is before from/);
@@ -73,11 +75,12 @@ test('plan check reports every problem and blocks unsupported adds', () => {
 });
 
 test('a valid plan is normalised and described in plain words', () => {
-  const { steps, problems } = checkPlan([{ action: 'add', type: 'Timeslot', address: 'Home', from: '2027-01-10', until: '2027-01-31', start: '07:00', end: '08:00' }, { action: 'delete', type: 'overnight', name: 'Home', date: '2027-01-09', scope: 'all' }]);
+  const { steps, problems } = checkPlan([{ action: 'add', type: 'Timeslot', address: 'Home', from: '2027-01-10', until: '2027-01-31', start: '07:00', end: '08:00' }, { action: 'delete', id: 'abc_M_OV_FT_1_2027_1', scope: 'all' }]);
   assert.deepEqual(problems, []);
   assert.equal(steps[0].type, 'Timeslot');
   assert.equal(describeStep(steps[0]), 'add timeslot at "Home", 2027-01-10 to 2027-01-31, 07:00-08:00');
-  assert.equal(describeStep(steps[1]), 'delete overnight "Home" on 2027-01-09 (the whole entry)');
+  assert.equal(describeStep(steps[1]), 'delete entry abc_M_OV_FT_1_2027_1: the whole entry');
+  assert.deepEqual(quartersNeeded(steps), ['2027-01-01']); // without a date, the quarter is read from the id's ending
   assert.match(checkPlan([{ action: 'add', type: 'training', address: 'A', from: '2027-03-30', until: '2027-04-02' }]).problems[0], /cannot cross a calendar quarter/);
 });
 
@@ -91,45 +94,15 @@ test('address steps are checked in order: a later step sees renames and deletion
   ]);
   assert.deepEqual(problems, []);
   assert.deepEqual(preflight(steps, new Set(['Home', 'Club']), []).map((p) => p && p.split(';')[0]), [null, null, 'no address tagged "Home"', null, 'no address tagged "Club"']);
-  assert.match(checkPlan([{ action: 'edit_address', tag: 'Home' }]).problems[0], /nothing to change/);
   assert.match(checkPlan([{ action: 'delete_address', tag: 'Home', floor: '1' }]).problems[0], /unknown field "floor"/);
 });
-
-test('travel and competition steps may not span days', () => {
-  for (const type of ['competition', 'travel']) {
-    const { problems } = checkPlan([{ action: 'add', type, address: 'A', to: 'B', transport: 'train', from: '2027-01-01', until: '2027-01-03', start: '08:00', end: '18:00' }]);
-    assert.match(problems.join(), /covers a single day; remove until and add one step per day/);
-  }
-});
-
-
 
 test('a quarter that cannot be read blocks the steps in it, and only those', () => {
   const { steps } = checkPlan([{ action: 'add', type: 'training', address: 'Club', from: '2027-10-05' }, { action: 'add', type: 'training', address: 'Club', from: '2027-02-05' }]);
   assert.deepEqual(quartersNeeded(steps), ['2027-10-05', '2027-02-05']);
-  const result = preflight(steps, new Set(['Club']), toPlanDays(quarter), new Map([['2027-Q4', 'Could not open the quarter containing 2027-10-05']]));
+  const result = preflight(steps, new Set(['Club']), toDays(quarter), new Map([['2027-Q4', 'Could not open the quarter containing 2027-10-05']]));
   assert.match(result[0], /the quarter of 2027-10-05 cannot be read: Could not open/);
   assert.equal(result[1], null);
-});
-
-test('the plan is played through in order, so a delete is matched against what will be there', () => {
-  const tags = new Set(['Home', 'Club', 'Flat']);
-  const run = (plan) => { const { steps, problems } = checkPlan(plan); assert.deepEqual(problems, []); return preflight(steps, tags, toPlanDays(quarter)); };
-  const night = (address, from, until) => ({ action: 'add', type: 'overnight', address, from, until, start: '23:00', end: '05:00' });
-  const del = (type, name, date, scope) => ({ action: 'delete', type, name, date, scope });
-
-  // The account has overnights at Home on 31 Jan, 1 Feb and 3 Feb (one entry) and training at Club on 1 Feb.
-  // An entry cannot be deleted twice.
-  assert.match(run([del('training', 'Club', '2027-02-01', 'all'), del('training', 'Club', '2027-02-01', 'all')])[1], /0 entries match/);
-  // "all" and "following" take the other days of the entry with them; "this" does not.
-  assert.match(run([del('overnight', 'Home', '2027-02-01', 'all'), del('overnight', 'Home', '2027-02-03', 'this')])[1], /0 entries match/);
-  assert.match(run([del('overnight', 'Home', '2027-02-01', 'following'), del('overnight', 'Home', '2027-02-03', 'this')])[1], /0 entries match/);
-  assert.deepEqual(run([del('overnight', 'Home', '2027-02-01', 'following'), del('overnight', 'Home', '2027-01-31', 'this')]), [null, null]);
-  assert.deepEqual(run([del('overnight', 'Home', '2027-02-01', 'this'), del('overnight', 'Home', '2027-02-03', 'this')]), [null, null]);
-  // An entry the plan added can be deleted later in the same plan.
-  assert.deepEqual(run([night('Flat', '2027-02-10', '2027-02-12'), del('overnight', 'Flat', '2027-02-11', 'all')]), [null, null]);
-  // Adding next to an entry of the same name makes a later delete of that day ambiguous.
-  assert.match(run([night('Home', '2027-02-01'), del('overnight', 'Home', '2027-02-01', 'this')])[1], /2 entries match/);
 });
 
 test('compliance is left to the service: only what would fail outright is refused', () => {
@@ -139,15 +112,34 @@ test('compliance is left to the service: only what would fail outright is refuse
     { action: 'add', type: 'training', address: 'Club', from: '2027-02-01' }, // the same training again
     { action: 'add', type: 'timeslot', address: 'Flat', from: '2027-02-01', start: '03:00', end: '05:00' }, // not 60 minutes, not within 05:00-23:00
     { action: 'add', type: 'competition', address: 'Club', from: '2027-02-02', start: '18:00', end: '08:00' },
+    { action: 'add', type: 'travel', address: 'Home', to: 'Club', transport: 'train', from: '2027-02-02', until: '2027-02-04', start: '22:00', end: '01:30' }, // several days, past midnight
+    { action: 'edit_address', tag: 'Home' }, // nothing to change
   ]);
   assert.deepEqual(problems, []);
-  assert.deepEqual(preflight(steps, tags, toPlanDays(quarter)), [null, null, null, null]);
+  assert.deepEqual(preflight(steps, tags, toDays(quarter)), [null, null, null, null, null, null]);
 });
 
-test('a travel entry past midnight is refused, as the service refuses it', () => {
-  const travel = (start, end) => checkPlan([{ action: 'add', type: 'travel', address: 'A', to: 'B', transport: 'plane', from: '2027-01-09', start, end }]).problems.join();
-  assert.equal(travel('15:30', '22:00'), '');
-  assert.match(travel('22:00', '01:30'), /must end later on the same day.*Event duration is not long enough/);
-  assert.match(travel('09:00', '09:00'), /must end later on the same day/);
-});
+test('an entry is deleted by its id; date, type and name only narrow or cross-check', () => {
+  const run = (plan) => { const { steps, problems } = checkPlan(plan); assert.deepEqual(problems, []); return preflight(steps, new Set(), toDays(quarter)); };
+  const del = (id, scope, rest) => ({ action: 'delete', id, scope, ...rest });
+  // The account has one overnight entry at Home on 31 Jan, 1 Feb and 3 Feb, and one training entry at Club on 1 Feb.
 
+  // The shape: id and scope always; a date when one day is meant.
+  assert.match(checkPlan([{ action: 'delete', scope: 'all' }]).problems[0], /id \(the entry id from a snapshot\) is required/);
+  assert.match(checkPlan([del('Overnight-Home', 'this')]).problems[0], /date is required with scope "this"/);
+  assert.match(checkPlan([del('Overnight-Home', 'all')]).problems[0], /does not say which quarter/); // only ids ending in _YYYY_Q do
+  assert.match(checkPlan([{ action: 'delete', id: 'x', scope: 'all', date: '2027-02-01', on: 'x' }]).problems[0], /unknown field "on"/);
+
+  // Against the account.
+  assert.match(run([del('nope', 'all', { date: '2027-02-01' })])[0], /no entry with this id in the quarter of 2027-02-01/);
+  assert.match(run([del('Overnight-Home', 'this', { date: '2027-02-02' })])[0], /has no day on 2027-02-02; it runs 2027-01-31 to 2027-02-03/);
+  assert.match(run([del('Overnight-Home', 'all', { date: '2027-02-01', type: 'training' })])[0], /points to an overnight entry, not a training/);
+  assert.match(run([del('Overnight-Home', 'all', { date: '2027-02-01', name: 'Flat' })])[0], /points to an entry named "Home", not "Flat"/);
+  assert.deepEqual(run([del('Overnight-Home', 'all', { date: '2027-02-01', type: 'overnight', name: 'Home' })]), [null]);
+
+  // Later steps see what earlier steps deleted.
+  assert.match(run([del('Training-Club', 'all', { date: '2027-02-01' }), del('Training-Club', 'all', { date: '2027-02-01' })])[1], /no entry with this id/);
+  assert.match(run([del('Overnight-Home', 'following', { date: '2027-02-01' }), del('Overnight-Home', 'this', { date: '2027-02-03' })])[1], /has no day on 2027-02-03/);
+  assert.deepEqual(run([del('Overnight-Home', 'following', { date: '2027-02-01' }), del('Overnight-Home', 'this', { date: '2027-01-31' })]), [null, null]);
+  assert.deepEqual(run([del('Overnight-Home', 'this', { date: '2027-02-01' }), del('Overnight-Home', 'this', { date: '2027-02-03' })]), [null, null]);
+});

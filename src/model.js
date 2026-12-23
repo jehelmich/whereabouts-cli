@@ -1,7 +1,7 @@
 // Pure functions: turn what the service returns into plain data, and check a plan before it runs.
 // No network, no clock, no files, so everything here is unit-tested.
 
-import { dayMs, VERIFIED_ADD, TRANSPORT, ADDRESS_DETAILS } from './client.js';
+import { dayMs, quarterOfEntryId, VERIFIED_ADD, TRANSPORT, ADDRESS_DETAILS } from './client.js';
 
 /** Public names for the service's entry types. */
 export const TYPE_NAMES = { training: 'Training', overnight: 'Overnight', timeslot: 'Timeslot', travel: 'Transit', competition: 'Competition' };
@@ -23,6 +23,7 @@ function toDay(v, masters) {
     start: timed ? v.DisplayStartHour : null,
     end: timed ? v.DisplayEndHour : null,
     timezone: timed ? (master?.TimezoneStart ?? v.StartTimezoneName ?? null) : null,
+    entry: v.EventUID,
   };
 }
 
@@ -37,11 +38,6 @@ export function toDays(quarter) {
   return quarter.occurrences.map(({ v }) => toDay(v, masters)).sort(byDateTypeName);
 }
 
-/** The same rows with `entry`, the service's id of the entry a day belongs to. For checking a plan, not for printing. */
-export function toPlanDays(quarter) {
-  const masters = new Map(quarter.events.map((e) => [e.EventUID, e]));
-  return quarter.occurrences.map(({ v }) => ({ ...toDay(v, masters), entry: v.EventUID }));
-}
 
 /**
  * One row per entry as the service stores it (a single day, or a series over a date range).
@@ -64,7 +60,7 @@ export function toEntries(quarter) {
       const iso = new Date(ms).toISOString().slice(0, 10);
       if (!present.has(iso)) missingDates.push(iso);
     }
-    return { type: first.type, name: first.name, from: first.date, until, days: days.length, start: first.start, end: first.end, timezone: first.timezone, missingDates };
+    return { id: days[0].entry, type: first.type, name: first.name, from: first.date, until, days: days.length, start: first.start, end: first.end, timezone: first.timezone, missingDates };
   }).sort((a, b) => a.from.localeCompare(b.from) || a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
 }
 
@@ -77,7 +73,7 @@ export function toIssues(quarter) {
 
 const DETAIL_KEYS = Object.keys(ADDRESS_DETAILS);
 const DETAIL_SCHEMA = Object.fromEntries(DETAIL_KEYS.map((k) => [k, { type: 'string' }]));
-const ALLOWED_KEYS = { add: ['action', 'type', 'address', 'to', 'transport', 'booking', 'from', 'until', 'start', 'end', 'phone'], delete: ['action', 'type', 'name', 'date', 'scope'], add_address: ['action', 'tag', 'country', 'city', 'street', 'postalCode', 'cityId', 'streetAsTyped', ...DETAIL_KEYS],
+const ALLOWED_KEYS = { add: ['action', 'type', 'address', 'to', 'transport', 'booking', 'from', 'until', 'start', 'end', 'phone'], delete: ['action', 'id', 'scope', 'date', 'type', 'name'], add_address: ['action', 'tag', 'country', 'city', 'street', 'postalCode', 'cityId', 'streetAsTyped', ...DETAIL_KEYS],
   edit_address: ['action', 'tag', 'newTag', ...DETAIL_KEYS], delete_address: ['action', 'tag'] };
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -143,14 +139,15 @@ export const PLAN_SCHEMA = {
       {
         type: 'object',
         description: 'Delete the one entry of this type and name listed on this date.',
-        required: ['action', 'type', 'name', 'date', 'scope'],
+        required: ['action', 'id', 'scope'],
         additionalProperties: false,
         properties: {
           action: { const: 'delete' },
-          type: { enum: Object.keys(TYPE_NAMES) },
-          name: { type: 'string', description: 'The entry `name` from the snapshot' },
-          date: { type: 'string', format: 'date', description: 'Any date the entry is listed on' },
-          scope: { enum: ['this', 'following', 'all'], description: '`this` removes that day only; `following` that day and every later day of the entry; `all` the whole entry' },
+          id: { type: 'string', description: 'The entry `id` from a snapshot. An entry is deleted by its id and nothing else' },
+          scope: { enum: ['this', 'following', 'all'], description: '`this` removes one day; `following` that day and every later day of the entry; `all` the whole entry' },
+          date: { type: 'string', format: 'date', description: 'The day meant. Required for `this` and `following`; optional for `all`' },
+          type: { enum: Object.keys(TYPE_NAMES), description: 'Optional cross-check: the step is blocked if the entry is of another type' },
+          name: { type: 'string', description: 'Optional cross-check: the step is blocked if the entry has another name' },
         },
       },
     ],
@@ -180,14 +177,13 @@ export function checkPlan(plan) {
     if (raw?.action === 'edit_address' || raw?.action === 'delete_address') {
       if (typeof raw.tag !== 'string' || !raw.tag.trim()) bad('tag is required');
       const changes = raw.action === 'edit_address' ? texts(['newTag', ...DETAIL_KEYS]) : {};
-      if (raw.action === 'edit_address' && Object.keys(changes).length === 0) bad(`nothing to change; give newTag or one of ${DETAIL_KEYS.join(', ')}`);
       if (changes.newTag !== undefined && !changes.newTag.trim()) bad('newTag cannot be empty');
       steps.push({ ...changes, action: raw.action, tag: raw.tag });
       return;
     }
     if (raw?.action !== 'add' && raw?.action !== 'delete') { bad('action must be "add", "delete", "add_address", "edit_address" or "delete_address"'); return; }
     const type = TYPE_NAMES[String(raw?.type ?? '').toLowerCase()];
-    if (!type) bad(`type must be one of ${Object.keys(TYPE_NAMES).join(', ')}`);
+    if (!type && (raw.action === 'add' || raw.type !== undefined)) bad(`type must be one of ${Object.keys(TYPE_NAMES).join(', ')}`);
     if (raw?.action === 'add') {
       if (type && !VERIFIED_ADD.has(type)) bad(`adding ${raw.type} entries is not supported; add it on the website`);
       if (!raw.address) bad('address (a tag from the address list) is required');
@@ -200,19 +196,18 @@ export function checkPlan(plan) {
       if (type && timed && !(TIME.test(raw.start ?? '') && TIME.test(raw.end ?? ''))) bad('start and end are required as HH:MM');
       if (type && !timed && (raw.start || raw.end)) bad('training entries are all-day; remove start and end');
       const transport = TRANSPORT.find((t) => t.toLowerCase() === String(raw.transport ?? '').toLowerCase());
-      if ((type === 'Transit' || type === 'Competition') && raw.until && raw.until !== raw.from) bad(`a ${raw.type} entry covers a single day; remove until and add one step per day`);
       if (type === 'Transit') {
-        // Observed 2026-12-23: sent this way, the service answers "Event duration is not long enough. Minimum duration is 30 minutes."
-        if (TIME.test(raw.start ?? '') && TIME.test(raw.end ?? '') && raw.end <= raw.start) bad('a travel entry must end later on the same day than it starts; the service refuses one that runs past midnight ("Event duration is not long enough")');
         if (!raw.to) bad('to (the tag of the destination address) is required for travel');
         if (!transport) bad(`transport must be one of ${TRANSPORT.map((t) => t.toLowerCase()).join(', ')}`);
       } else if (raw.to || raw.transport || raw.booking) bad('to, transport and booking apply to travel only');
       steps.push({ action: 'add', type, addressTag: raw.address, toAddressTag: raw.to, transport, booking: raw.booking, from: raw.from, until, start: raw.start, end: raw.end, phone: raw.phone });
     } else if (raw?.action === 'delete') {
-      if (!raw.name) bad('name (the entry name from the snapshot) is required');
-      date(raw.date, 'date');
+      if (typeof raw.id !== 'string' || !raw.id) bad('id (the entry id from a snapshot) is required');
       if (!['this', 'following', 'all'].includes(raw.scope)) bad('scope must be "this" (that day only), "following" (that day and later days) or "all" (the whole entry)');
-      steps.push({ action: 'delete', type, name: raw.name, date: raw.date, scope: raw.scope });
+      else if (raw.scope !== 'all' && raw.date === undefined) bad(`date is required with scope "${raw.scope}": the day meant`);
+      if (raw.date !== undefined) date(raw.date, 'date');
+      else if (raw.scope === 'all' && raw.id && !quarterOfEntryId(raw.id)) bad('this id does not say which quarter the entry is in; give a date');
+      steps.push({ action: 'delete', id: raw.id, scope: raw.scope, date: raw.date, type, name: raw.name });
     } else bad('action must be "add", "delete", "add_address", "edit_address" or "delete_address"');
   });
   return { steps, problems };
@@ -221,32 +216,22 @@ export function checkPlan(plan) {
 /** Dates whose quarters a plan needs read before it can be checked against the account. */
 export function quartersNeeded(steps) {
   const dates = new Map();
-  for (const s of steps) if (s.action === 'delete' || s.action === 'add') dates.set(quarterKey(s.date ?? s.from), s.date ?? s.from);
+  for (const s of steps) if (s.action === 'delete' || s.action === 'add') { const d = stepDate(s); dates.set(quarterKey(d), d); }
   return [...dates.values()];
 }
 
-/** Each day from `from` to `until`, as YYYY-MM-DD. */
-function eachDay(from, until) {
-  const out = [];
-  for (let ms = dayMs(from); ms <= dayMs(until); ms += DAY_MS) out.push(new Date(ms).toISOString().slice(0, 10));
-  return out;
-}
+/** A date in the quarter a step works in. */
+const stepDate = (s) => s.from ?? s.date ?? quarterOfEntryId(s.id);
 
 /**
  * Check a normalised plan against the account. Reads only.
- * The plan is played through in order on a copy of the account: each step sees what the steps
- * before it added, renamed or deleted, so that a delete is matched against what will be there
- * when it runs.
+ * The plan is played through in order on a copy of the account: each step sees the addresses the
+ * steps before it added, renamed or deleted, and the entries they deleted.
  *
- * Only what would fail outright is refused here: an address that does not exist, a delete that
- * does not match exactly one entry, a quarter the service will not open. Whether the result is
- * compliant (two overnights on a day, a slot of the wrong length) is the service's to judge; it
- * stores such entries and lists them as issues, and a plan may pass through such a state.
- * @param {object[]} steps from checkPlan
- * @param {Set<string>} addressTags
- * @param {ReturnType<typeof toPlanDays>} days all days of the quarters from quartersNeeded
- * @param {Map<string, string>} [closed] quarterKey -> why that quarter could not be read
- * @returns {(string|null)[]} one problem or null per step
+ * Only what would fail outright is refused here: an address that does not exist, an entry id
+ * that is not there, a quarter the service will not open. Whether the result is compliant (two
+ * overnights on a day, a slot of the wrong length) is the service's to judge; it stores such
+ * entries and lists them as issues, and a plan may pass through such a state.
  */
 export function preflight(steps, addressTags, days, closed = new Map()) {
   const tags = new Set(addressTags); // grows as the plan adds addresses, so later steps can use them
@@ -266,25 +251,26 @@ export function preflight(steps, addressTags, days, closed = new Map()) {
       }
       return null;
     }
-    const unreadable = closed.get(quarterKey(s.date ?? s.from));
-    if (unreadable) return `the quarter of ${s.date ?? s.from} cannot be read: ${unreadable}`;
-    const type = PUBLIC_NAME[s.type];
+    const unreadable = closed.get(quarterKey(stepDate(s)));
+    if (unreadable) return `the quarter of ${stepDate(s)} cannot be read: ${unreadable}`;
     if (s.action === 'add') {
       const unknown = [s.addressTag, s.toAddressTag].find((t) => t && !tags.has(t));
-      if (unknown) return `no address tagged "${unknown}"; known tags: ${[...tags].join(', ')}`;
-      for (const date of eachDay(s.from, s.until)) state.push({ date, type, name: s.addressTag, entry: `step ${i + 1}` });
-      return null;
+      return unknown ? `no address tagged "${unknown}"; known tags: ${[...tags].join(', ')}` : null;
     }
-    const matches = state.filter((d) => d.type === type && d.name === s.name && d.date === s.date);
-    if (matches.length !== 1) return `${matches.length} entries match ${type} "${s.name}" on ${s.date}; exactly 1 is required`;
-    const [hit] = matches;
-    const sameEntry = (d) => hit.entry !== undefined && d.entry === hit.entry;
-    state = state.filter((d) => !(d === hit || (s.scope === 'all' && sameEntry(d)) || (s.scope === 'following' && sameEntry(d) && d.date > hit.date)));
+    const entry = state.filter((d) => d.entry === s.id);
+    if (entry.length === 0) return `no entry with this id in the quarter of ${stepDate(s)}; ids come from a snapshot, and a deleted entry's id is gone`;
+    // type and name are optional in a delete; when given they must describe the entry the id points to.
+    if (s.type && PUBLIC_NAME[s.type] !== entry[0].type) return `the id points to ${article(entry[0].type)} entry, not ${article(PUBLIC_NAME[s.type])}`;
+    if (s.name !== undefined && s.name !== entry[0].name) return `the id points to an entry named "${entry[0].name}", not "${s.name}"`;
+    if (s.date && !entry.some((d) => d.date === s.date)) return `the entry has no day on ${s.date}; it runs ${entry.map((d) => d.date).sort()[0]} to ${entry.map((d) => d.date).sort().at(-1)}`;
+    state = state.filter((d) => !(d.entry === s.id && (s.scope === 'all' || d.date === s.date || (s.scope === 'following' && d.date > s.date))));
     return null;
   });
 }
 
 /** One plain-language line per step. */
+const article = (word) => `${/^[aeiou]/.test(word) ? 'an' : 'a'} ${word}`;
+
 export function describeStep(s) {
   const extras = (keys) => keys.filter((k) => s[k] !== undefined).map((k) => `${k} "${s[k]}"`).join(', ');
   if (s.action === 'add_address') return `add address "${s.tag}": ${s.street}, ${s.city}, ${s.country}${extras(DETAIL_KEYS) ? ` (${extras(DETAIL_KEYS)})` : ''}`;
@@ -296,5 +282,6 @@ export function describeStep(s) {
     const where = s.toAddressTag ? `from "${s.addressTag}" to "${s.toAddressTag}" by ${s.transport.toLowerCase()}${s.booking ? ` (booking ${s.booking})` : ''}` : `at "${s.addressTag}"`;
     return `add ${type} ${where}, ${when}, ${s.start ? `${s.start}-${s.end}` : 'all day'}${s.phone ? `, phone ${s.phone}` : ''}`;
   }
-  return `delete ${type} "${s.name}" on ${s.date} (${{ all: 'the whole entry', following: 'that day and the following days', this: 'that day only' }[s.scope]})`;
+  const what = { all: 'the whole entry', following: `${s.date} and the following days`, this: `${s.date} only` }[s.scope];
+  return `delete entry ${s.id}: ${what}`;
 }

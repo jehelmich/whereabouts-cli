@@ -160,7 +160,7 @@ whereabouts snapshot --date 2027-01-15
 ```
 
 Returns the calendar quarter containing the date. `--out FILE` also saves it (readable
-by the owner only); `--days` adds one row per entry per day;
+by the owner only); `--days` adds one row per entry per day, each with the `entry` id it belongs to;
 `--issues` returns only `quarter` and `issues`, to see what is still open.
 
 ```json
@@ -173,9 +173,11 @@ by the owner only); `--days` adds one row per entry per day;
     { "tag": "Club", "address": "2 River Road, Town" }
   ],
   "entries": [
-    { "type": "overnight", "name": "Home", "from": "2027-01-09", "until": "2027-01-31", "days": 23,
+    { "id": "00000000-0000-0000-0000-000000000000_M_OV_FT_1797355998636_2027_1",
+      "type": "overnight", "name": "Home", "from": "2027-01-09", "until": "2027-01-31", "days": 23,
       "start": "23:00", "end": "05:00", "timezone": "Europe/Berlin", "missingDates": [] },
-    { "type": "training", "name": "Club", "from": "2027-01-10", "until": "2027-01-31", "days": 22,
+    { "id": "00000000-0000-0000-0000-000000000000_M_TR_FT_1797934936962_2027_1",
+      "type": "training", "name": "Club", "from": "2027-01-10", "until": "2027-01-31", "days": 22,
       "start": null, "end": null, "timezone": null, "missingDates": [] }
   ],
   "issues": [ { "date": "2027-01-05", "issue": "MISS", "type": "overnight" } ]
@@ -186,6 +188,8 @@ by the owner only); `--days` adds one row per entry per day;
   its address (for travel: `"Start / End"`).
 - `entries` are the entries as the service stores them: a single day or a series over a
   range. `missingDates` are days removed from inside a series.
+- `entries[].id` is the service's own id of the entry. It stays the same between
+  snapshots, and it is the only way a plan names an entry to delete.
 - `type` is `training` (all day), `overnight`, `timeslot` (the 60-minute testing slot),
   `travel` or `competition`.
 - An `overnight` on a date is the night that **starts** that evening.
@@ -202,7 +206,7 @@ follows here. `whereabouts schema` prints the JSON Schema.
 
 ```json
 [
-  { "action": "delete", "type": "overnight", "name": "Flat", "date": "2027-01-10", "scope": "all" },
+  { "action": "delete", "id": "00000000-0000-0000-0000-000000000000_M_OV_FT_1797355998636_2027_1", "scope": "all" },
   { "action": "add", "type": "overnight", "address": "Home", "from": "2027-01-09", "until": "2027-01-31",
     "start": "23:00", "end": "05:00", "phone": "+00 000 000" },
   { "action": "add", "type": "timeslot", "address": "Home", "from": "2027-01-10", "until": "2027-01-31",
@@ -235,14 +239,14 @@ whereabouts apply '{"action":"add","type":"training","address":"Club","from":"20
 `start` and `end`, which apply to every day of the range. An entry cannot cross a
 calendar quarter; split it.
 
-A `competition` covers a single day, so a regatta of several days is one step per day.
-(Sent as a range, the service stretches every day's entry over the whole range.) It has
-no title of its own: it is shown under the tag of its address.
+A `competition` has no title of its own: it is shown under the tag of its address. A
+`travel` entry goes from `address` to `to`, with a `transport` of `plane`, `train`,
+`boat` or `other`, and an optional `booking` reference.
 
-A `travel` entry is a single day from `address` to `to`, ending later that day than it
-starts (the service refuses one that runs past midnight; a journey over several days
-cannot be entered with this tool), with a `transport` of `plane`,
-`train`, `boat` or `other`, and an optional `booking` reference:
+Write competition and travel as one step per day, without `until`. The tool does not
+refuse a range, but when it was tried the service stored one entry per day and stretched
+each over the whole range, and it refused a journey running past midnight. The
+[plan guide](docs/plan-guide.md) has the details.
 
 ```json
 { "action": "add", "type": "travel", "address": "Hotel", "to": "Home", "transport": "plane", "booking": "ABC123", "from": "2027-01-09", "start": "15:30", "end": "22:00" }
@@ -277,10 +281,16 @@ empty string clears one. Where the address is cannot be changed: delete it and a
 made with an address keep their own copy of it, under the tag it had when they were
 made; renaming or deleting the address does not change them.
 
-**delete**: `date` is any date the entry is listed on. `scope: "all"` removes the whole
-entry; `scope: "this"` removes that one day and leaves the rest; `scope: "following"`
-removes that day and every later day of the same entry, keeping the earlier ones.
-Exactly one entry must match `type`, `name` and `date`.
+**delete**: an entry is removed by its `id` from a snapshot, and by nothing else.
+`scope: "all"` removes the whole entry; `scope: "this"` removes one day and leaves the
+rest; `scope: "following"` removes that day and every later day of the entry. `this` and
+`following` need the `date` of the day meant. `type` and `name` are optional: given,
+they are compared with the entry the id points to, and the plan is blocked if they
+differ.
+
+```json
+{ "action": "delete", "id": "00000000-0000-0000-0000-000000000000_M_OV_FT_1797355998636_2027_1", "date": "2027-01-20", "scope": "following", "type": "overnight", "name": "Home" }
+```
 
 With `--stage` the plan is checked against the account and each step comes back `ready`
 or `blocked` with a reason; new addresses are looked up as part of that, and a `ready`
@@ -292,7 +302,7 @@ check runs first, and only if every step is `ready` are the steps carried out, i
   "ok": false, "applied": true, "submitted": false,
   "error": { "code": "failed", "step": 2, "message": "Step 2 failed: The service refused this: UntilDate: Please enter a valid until date Steps before it are saved and stay saved; steps after it were not attempted. Correct step 2 and run the plan in \"remaining\"." },
   "steps": [
-    { "step": 1, "description": "delete overnight \"Flat\" on 2027-01-10 (the whole entry)", "status": "done" },
+    { "step": 1, "description": "delete entry 00000000-…_M_OV_FT_1797355998636_2027_1: the whole entry", "status": "done" },
     { "step": 2, "description": "add overnight at \"Home\", 2027-01-09 to 2027-01-31, 23:00-05:00", "status": "failed", "error": "The service refused this: UntilDate: Please enter a valid until date" },
     { "step": 3, "description": "…", "status": "not_attempted" }
   ],
@@ -307,15 +317,17 @@ given, so the fix is to correct its first step and run it as the next plan.
 
 Things to know when planning:
 
+- **Snapshot first.** Deletes need ids, and ids come from a snapshot. An entry a plan
+  adds gets its id when it is saved, so it shows in the next snapshot.
 - **There is no edit.** To change an entry, delete it and add its replacement.
 - **Unknown fields are rejected**, so a misspelt `until` cannot silently become a single day.
-- **The check plays the plan through in order** on a copy of the account, so a delete is
-  matched against what will be there when it runs.
-- **Only outright failures are refused**: an address that does not exist or cannot be
-  found, a missing or misspelt field, a date that is not a date, a delete that does not
-  match exactly one entry, a quarter the service will not open. Compliance is not
-  judged: doubles, gaps and odd times are stored by the service and come back as
-  `issues`, and a plan may pass through such a state on the way to a good one.
+- **The service validates, not the tool.** The tool stops only what cannot be sent: a
+  missing or misspelt field, a date that is not a date, an address tag or entry id that
+  is not there, a new address that cannot be found, a quarter the service will not open
+  or an entry that crosses one. Everything else is sent as written. What the service
+  refuses comes back in its own words on the step that caused it; what it stores but
+  does not like comes back as `issues`. A plan may pass through such a state on the way
+  to a good one.
 - **The tool does not merge, split or de-duplicate.** Each `add` creates exactly the entry
   asked for; overlaps show up as `issues` in the next snapshot. Choosing ranges is up to
   the caller. One entry per stay is easiest to maintain; `scope: "this"` leaves a hole
@@ -351,8 +363,8 @@ npm install -g whereabouts-cli
 On Linux, the login session is kept in your keyring, which needs `secret-tool`
 (Debian/Ubuntu: `sudo apt install libsecret-tools`; Fedora: `sudo dnf install libsecret`).
 
-To run it from the source instead, clone the repository and run `./install.sh` (macOS,
-Linux) or `npm install` followed by `npm link` (Windows).
+To run it from the source instead, clone the repository and run `npm install` followed
+by `npm link`.
 
 Then log in:
 
@@ -399,10 +411,10 @@ and any days still flagged as incomplete.
 
 ![Snapshot showing the three new entries and no issues](docs/3-confirm.png)
 
-**4. Mistakes are refused before anything is written.** A misspelt address tag or a
-delete that does not match exactly one entry blocks the whole plan.
+**4. Mistakes are refused before anything is written.** A misspelt address tag or an
+entry id that is not there blocks the whole plan.
 
-![A plan refused: unknown address tag and a delete that matches nothing](docs/4-refused.png)
+![A plan refused: unknown address tag and an entry id that is not there](docs/4-refused.png)
 
 Against the real service each step takes one to three seconds.
 
@@ -415,7 +427,7 @@ Against the real service each step takes one to three seconds.
   user can ask for it, as with a file only that user can read.
 - Before writing, the tool compares the service's description of its own data and
   operations with what it was written against, and refuses to write on a difference.
-- A delete needs exactly one match and is confirmed by reading again.
+- A delete names one entry by the service's own id and is confirmed by reading again.
 - An add is reported `done` only if the service confirms the expected number of days.
 
 ### When something goes wrong
