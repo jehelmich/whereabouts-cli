@@ -178,3 +178,18 @@ test('a competition is sent as a single-day event, never as a range', async () =
   const draft = save.changes[save.params.CalendarEvent.guid];
   assert.deepEqual([draft.UntilDate.value, draft.SelectionMode, draft.IsTimeSpecified], [Date.UTC(2027, 0, 9), undefined, undefined]);
 });
+
+test('same-named places are told apart by street and postal code, or the address is refused', async () => {
+  const b = fakeBackend();
+  const c = client(b);
+  // "Twin" exists twice. River Road has postal code 111 in both, and 222 only in the second.
+  assert.equal((await c.checkAddress({ tag: 'A', country: 'Germany', city: 'Twin', street: 'River Road', postalCode: '222' })).address, 'River Road, place 3');
+  await assert.rejects(c.checkAddress({ tag: 'A', country: 'Germany', city: 'Twin', street: 'River Road', postalCode: '111' }), /ambiguous in Germany: the street is found in 2 of them\. Repeat the step with one of these as cityId/);
+  await assert.rejects(c.checkAddress({ tag: 'A', country: 'Germany', city: 'Twin', street: 'River Road', postalCode: '999' }), /with postalCode 999 is not found in any of the 2 places named "Twin".*postalCode 111.*postalCode 222/);
+  await assert.rejects(c.checkAddress({ tag: 'A', country: 'Germany', city: 'Twin', street: 'Farm 12', streetAsTyped: true }), /with streetAsTyped there is no street lookup to tell the places apart/);
+  await assert.rejects(c.checkAddress({ tag: 'A', country: 'Germany', city: 'Twin', cityId: '9', street: 'River Road' }), /not found in Germany with cityId 9/);
+  assert.equal(b.state.calls.filter((x) => x.operationId === OPS.saveAddress).length, 0); // checking never saves
+
+  // The form must end on the chosen place, whichever was looked into last.
+  assert.equal((await c.addAddress({ tag: 'A', country: 'Germany', city: 'Twin', street: 'River Road', postalCode: '222' })).address, 'River Road, place 3');
+});

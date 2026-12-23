@@ -26,8 +26,19 @@ export async function runPlan(client, plan, execute) {
   for (const date of quartersNeeded(steps)) days.push(...toDays(await client.quarter(date)));
   const blocked = preflight(steps, tags, days);
   const report = steps.map((s, i) => ({ step: i + 1, description: describeStep(s), status: blocked[i] ? 'blocked' : 'ready', ...(blocked[i] ? { error: blocked[i] } : {}) }));
+  // New addresses are looked up now, exactly as they will be when saved, so that a plan which
+  // passes this check cannot stop at an address step later. Nothing is saved by the lookup.
+  for (const [i, step] of steps.entries()) {
+    if (step.action !== 'add_address' || blocked[i]) continue;
+    try {
+      report[i].address = (await client.checkAddress(step)).address;
+    } catch (e) {
+      blocked[i] = e.message;
+      Object.assign(report[i], { status: 'blocked', error: e.message });
+    }
+  }
   if (blocked.some(Boolean)) return rejected('plan_blocked', 'The plan does not fit the account as it is now; nothing was changed.', { steps: report });
-  if (!execute) return { outcome: 'ok', doc: { ok: true, applied: false, message: 'Plan is valid. Nothing was changed. Re-run with --yes to carry it out.', steps: report } };
+  if (!execute) return { outcome: 'ok', doc: { ok: true, applied: false, message: 'The plan fits the account and nothing was changed. Run it again without --stage to carry it out.', steps: report } };
 
   let failed = false;
   for (const [i, step] of steps.entries()) {

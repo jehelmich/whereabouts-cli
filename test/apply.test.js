@@ -69,3 +69,33 @@ test('a plan can add an address and use it in a later step', async () => {
   assert.deepEqual(doc.steps.map((s) => [s.status, s.address, s.days]), [['done', 'River Road, place 1', undefined], ['done', undefined, 1]]);
   assert.deepEqual(b.state.occurrences.map((o) => [o.EventType, o.Description]), [['Competition', 'Course']]);
 });
+
+test('the check looks new addresses up, shows them, and saves nothing', async () => {
+  const { b, client } = setup();
+  const { outcome, doc } = await runPlan(client, [
+    { action: 'add_address', tag: 'Course', country: 'Germany', city: 'Town', street: 'River Road', houseNumber: '7' },
+    { action: 'add', type: 'training', address: 'Course', from: '2027-01-10' },
+  ], false);
+  assert.equal(outcome, 'ok');
+  assert.deepEqual(doc.steps.map((s) => [s.status, s.address]), [['ready', 'River Road, 7, place 1'], ['ready', undefined]]);
+  assert.equal(b.state.calls.filter((c) => c.operationId === OPS.saveAddress).length, 0);
+  assert.equal(b.state.addresses.some((a) => a.Tag === 'Course'), false);
+});
+
+test('an address that cannot be pinned down blocks the whole plan before the first write', async () => {
+  for (const execute of [false, true]) {
+    const { b, client } = setup();
+    b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, 10));
+    const { outcome, doc } = await runPlan(client, [
+      { action: 'delete', type: 'training', name: 'Club', date: '2027-01-10', scope: 'all' },
+      { action: 'add_address', tag: 'Course', country: 'Germany', city: 'Twin', street: 'River Road' },
+      { action: 'add', type: 'training', address: 'Course', from: '2027-01-10' },
+    ], execute);
+    assert.equal(outcome, 'rejected');
+    assert.equal(doc.error.code, 'plan_blocked');
+    assert.deepEqual(doc.steps.map((s) => s.status), ['ready', 'blocked', 'ready']);
+    assert.match(doc.steps[1].error, /found in 2 of them; a postalCode may tell them apart.*cityId 2.*cityId 3/);
+    assert.equal(writes(b), 0);
+    assert.equal(b.state.calls.filter((c) => c.operationId === OPS.saveAddress).length, 0);
+  }
+});

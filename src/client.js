@@ -143,6 +143,9 @@ class Form {
   state() { return { objects: [...this.objects.values()], changes: this.changes }; }
 }
 
+/** How many same-named places are looked into before asking for a cityId instead. */
+const MAX_PLACES_TRIED = 12;
+
 const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 
 /** Plan fields for the optional parts of an address, and the form fields that hold them. */
@@ -248,56 +251,94 @@ export class Client {
       if (values) form.set(helper.guid, values);
       return stepOp ? form.absorb(await this.call(stepOp, { ...extraParams, ...own }, form.state())) : null; // no op: fields only
     };
-    /** Review, save, and confirm the tag is in the address book afterwards. */
-    const save = async (tag) => {
+    /** The website's confirmation step: the service formats the address and says whether it would accept it. Saves nothing. */
+    const review = async () => {
       await step(OPS.reviewAddress);
       if (form.get(helper.guid, 'IsConfirmationDisplayed') !== true) throw new BackendError('The backend did not accept the address for confirmation; nothing was saved');
-      const formatted = form.get(helper.guid, 'FormattedAddress');
+      return form.get(helper.guid, 'FormattedAddress');
+    };
+    /** Review, save, and confirm the tag is in the address book afterwards. */
+    const save = async (tag) => {
+      const formatted = await review();
       await step(OPS.saveAddress);
       this.addressBook = undefined;
       if (!(await this.addresses()).has(tag)) throw new BackendError(`The address "${tag}" is not in the address book after saving`);
       return { address: formatted };
     };
-    return { step, save };
+    return { step, review, save };
   }
 
   /**
-   * Add an address to the address book, the way the website's form does: country, then a city
-   * search, then a street search within that city. Refuses when a search is ambiguous.
-   * @param {{tag: string, country: string, city: string, street: string, postalCode?: string, cityId?: string, streetAsTyped?: boolean,
-   *   houseNumber?: string, door?: string, building?: string, floor?: string, notes?: string}} spec
-   *   cityId picks one of several same-named places, postalCode one of several same-named streets;
-   *   streetAsTyped skips the street lookup
-   * @returns {Promise<{address: string}>} the address as the service formatted it
+   * Fill in the website's address form from a plan step, up to but not including the save:
+   * country, then a city search, then a street search within that city. Refuses when what was
+   * given does not identify exactly one place and one street. Nothing here is stored by the service.
+   *
+   * Several places can share a name. They are told apart by `cityId` if given; otherwise by the
+   * street: a place is possible only if the street (with the postal code, if given) is found there,
+   * and the address is accepted only if exactly one place is possible.
    */
-  async addAddress(spec) {
+  async #fillAddress(spec) {
     this.#assertStructure();
     for (const k of ['tag', 'country', 'city', 'street']) if (!spec[k]) throw new Error(`${k} is required`);
     if ((await this.addresses()).has(spec.tag)) throw new Error(`An address tagged "${spec.tag}" already exists`);
     const countryGuid = await this.#country(spec.country);
-    const { step, save } = await this.#addressForm(OPS.newAddress, { Athlete: { guid: this.athlete } });
+    const form = await this.#addressForm(OPS.newAddress, { Athlete: { guid: this.athlete } });
+    const { step } = form;
+    const at = (o, k) => o.attributes[k]?.value;
 
     await step(OPS.countryChosen, { Tag: spec.tag, 'AddressKit.AddressHelper_Country': countryGuid, SearchLocalityLanguage: 'en' });
-
-    const cities = ofType(await step(OPS.searchCity, { SearchTerm: spec.city }), 'AddressKit.LocalityHelper');
-    const at = (c, k) => c.attributes[k]?.value;
-    const cityName = (c) => `cityId ${at(c, 'GeonameId')}: ${at(c, 'Name')}, ${at(c, 'AdministrativeArea') ?? '?'} (lat ${at(c, 'Latitude')}, lon ${at(c, 'Longitude')}, population ${at(c, 'Population') ?? '?'})`;
-    const exactCities = cities.filter((c) => same(at(c, 'Name'), spec.city));
-    const city = spec.cityId ? cities.find((c) => String(at(c, 'GeonameId')) === String(spec.cityId))
-      : exactCities.length === 1 ? exactCities[0] : cities.length === 1 ? cities[0] : null;
-    if (!city) throw new Error(`City "${spec.city}" is ${cities.length ? 'ambiguous' : 'not found'} in ${spec.country}; repeat the step with one of these as cityId. ${cities.map(cityName).join('; ') || 'No candidates.'}`);
-    await step(OPS.cityChosen, { SearchSelectedGeonameId: city.attributes.GeonameId.value });
+    const found = ofType(await step(OPS.searchCity, { SearchTerm: spec.city }), 'AddressKit.LocalityHelper');
+    const cityLine = (c) => `cityId ${at(c, 'GeonameId')}: ${at(c, 'Name')}, ${at(c, 'AdministrativeArea') ?? '?'} (lat ${at(c, 'Latitude')}, lon ${at(c, 'Longitude')}, population ${at(c, 'Population') ?? '?'})`;
+    const streetLine = (i) => `${at(i, 'StreetName')}, postalCode ${at(i, 'PostalCode') ?? '?'} ${at(i, 'Municipality') ?? ''} (${at(i, 'DistanceMeters') ?? '?'} m from the centre)`;
+    const named = found.filter((c) => same(at(c, 'Name'), spec.city));
+    let cities = spec.cityId ? found.filter((c) => String(at(c, 'GeonameId')) === String(spec.cityId)) : named.length ? named : found;
+    if (cities.length === 0) throw new Error(`City "${spec.city}" is not found in ${spec.country}${spec.cityId ? ` with cityId ${spec.cityId}` : ''}. ${found.length ? `Found: ${found.map(cityLine).join('; ')}` : 'No candidates.'}`);
+    const cityUnclear = (list, why) => new Error(`City "${spec.city}" is ambiguous in ${spec.country}: ${why}. Repeat the step with one of these as cityId. ${list.map(cityLine).join('; ')}`);
+    if (cities.length > MAX_PLACES_TRIED) throw cityUnclear(cities, `${cities.length} places share the name`);
+    if (cities.length > 1 && spec.streetAsTyped) throw cityUnclear(cities, 'with streetAsTyped there is no street lookup to tell the places apart');
 
     // The search knows streets, not house numbers; those go in a field of their own (see ADDRESS_DETAILS).
-    const streets = ofType(await step(OPS.searchStreet, { SearchAddressLanguage: 'en', SearchAddressTerm: spec.street }), 'AddressKit.AddressSearchItem');
-    const streetName = (i) => `${at(i, 'StreetName')}, postalCode ${at(i, 'PostalCode') ?? '?'} ${at(i, 'Municipality') ?? ''} (${at(i, 'DistanceMeters') ?? '?'} m from the centre)`;
-    const matches = streets.filter((i) => same(at(i, 'StreetName'), spec.street) && (!spec.postalCode || same(at(i, 'PostalCode'), spec.postalCode)));
+    // The street is always searched, also with streetAsTyped: the search is what puts the typed line into the form.
+    const streetsIn = async (city) => {
+      await step(OPS.cityChosen, { SearchSelectedGeonameId: at(city, 'GeonameId') });
+      const streets = ofType(await step(OPS.searchStreet, { SearchAddressLanguage: 'en', SearchAddressTerm: spec.street }), 'AddressKit.AddressSearchItem');
+      return { city, streets, matches: streets.filter((i) => same(at(i, 'StreetName'), spec.street) && (!spec.postalCode || same(at(i, 'PostalCode'), spec.postalCode))) };
+    };
+    let chosen = await streetsIn(cities[0]);
+    if (cities.length > 1) {
+      const tried = [chosen];
+      for (const city of cities.slice(1)) tried.push(await streetsIn(city));
+      const possible = tried.filter((t) => t.matches.length > 0);
+      if (possible.length > 1) throw cityUnclear(possible.map((t) => t.city), `the street is found in ${possible.length} of them${spec.postalCode ? '' : '; a postalCode may tell them apart'}`);
+      if (possible.length === 0) throw new Error(`Street "${spec.street}"${spec.postalCode ? ` with postalCode ${spec.postalCode}` : ''} is not found in any of the ${cities.length} places named "${spec.city}". Streets found there: ${tried.flatMap((t) => t.streets.map(streetLine)).join('; ') || 'none'}. Places: ${cities.map(cityLine).join('; ')}`);
+      chosen = possible[0] === tried.at(-1) ? possible[0] : await streetsIn(possible[0].city); // the form must end on the chosen place
+    }
+
     if (spec.streetAsTyped) await step(OPS.streetAsTyped);
-    else if (matches.length === 1) await step(OPS.streetChosen, null, { AddressSearchItem: { guid: matches[0].guid } });
-    else throw new Error(`Street "${spec.street}" is ${matches.length ? 'ambiguous' : 'not found'} near ${spec.city}. Candidates: ${streets.map(streetName).join('; ') || 'none'}. Repeat with the postalCode of the one meant, or set streetAsTyped to save the street line exactly as given (no postal code, located at the city centre).`);
+    else if (chosen.matches.length === 1) await step(OPS.streetChosen, null, { AddressSearchItem: { guid: chosen.matches[0].guid } });
+    else throw new Error(`Street "${spec.street}" is ${chosen.matches.length ? 'ambiguous' : 'not found'} near ${spec.city}. Candidates: ${chosen.streets.map(streetLine).join('; ') || 'none'}. Repeat with the postalCode of the one meant, or set streetAsTyped to save the street line exactly as given (no postal code, located at the city centre).`);
 
     await step(null, details(spec));
-    return save(spec.tag);
+    return form;
+  }
+
+  /**
+   * Add an address to the address book.
+   * @param {{tag: string, country: string, city: string, street: string, postalCode?: string, cityId?: string, streetAsTyped?: boolean,
+   *   houseNumber?: string, door?: string, building?: string, floor?: string, notes?: string}} spec
+   * @returns {Promise<{address: string}>} the address as the service formatted it
+   */
+  async addAddress(spec) {
+    return (await this.#fillAddress(spec)).save(spec.tag);
+  }
+
+  /**
+   * Everything `addAddress` does except the save: the same lookups and the service's own
+   * confirmation step. Throws exactly where `addAddress` would. Changes nothing.
+   * @returns {Promise<{address: string}>} the address as the service would store it
+   */
+  async checkAddress(spec) {
+    return { address: await (await this.#fillAddress(spec)).review() };
   }
 
   /**
