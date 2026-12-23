@@ -2,6 +2,7 @@
 
 A plan is a JSON list of steps. `whereabouts apply` carries them out from top to bottom.
 This guide shows every step and every field. You can write a plan in any text editor.
+`whereabouts guide` prints this page for the version you have installed.
 
 Every JSON example on this page is checked by the project's tests, so it is valid as
 written.

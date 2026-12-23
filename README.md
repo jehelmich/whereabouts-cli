@@ -143,6 +143,9 @@ Read this section if you are an agent using the tool.
 
 - Every command prints **one JSON document on stdout** with `"ok": true|false`, and sets
   an exit code: `0` ok, `1` failed, `2` plan or arguments rejected, `3` not logged in.
+  (`help` and `guide` print text.)
+- **Read `whereabouts guide` before writing a plan.** It prints the plan guide that is
+  installed with the tool, so it always matches the version you are running.
 - **You cannot log in.** On exit code `3`, ask the person to run `whereabouts login`.
 - **You cannot submit a quarter.** The tool has no such command. After changes, tell the
   person to review and submit on the website.
@@ -158,7 +161,7 @@ Read this section if you are an agent using the tool.
 - **The service validates, not the tool.** The tool stops only what cannot be sent. What
   the service refuses comes back in its own words on the step that caused it.
 
-The routine: `snapshot`, write the plan from the [plan guide](docs/plan-guide.md),
+The routine: `guide` once, `snapshot`, write the plan,
 `apply --stage`, show the person, `apply`, `snapshot --issues`.
 
 ### Commands
@@ -173,6 +176,7 @@ The routine: `snapshot`, write the plan from the [plan guide](docs/plan-guide.md
 | `whereabouts apply PLAN --stage` | Preview: checks the plan can be sent; changes nothing |
 | `whereabouts apply PLAN` | Checks the plan, then carries it out |
 | `whereabouts schema` | The plan format as JSON Schema |
+| `whereabouts guide` | Prints the plan guide: every step and field, with examples |
 
 `PLAN` is the JSON itself (one step or a list), a file, or `-` for stdin.
 

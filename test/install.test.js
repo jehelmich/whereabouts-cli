@@ -21,6 +21,7 @@ test('the packed package installs and its command runs', { skip: !process.env.IN
     const listed = execFileSync('tar', ['-tzf', path.join(dir, tarball)], { encoding: 'utf8' });
     assert.doesNotMatch(listed, /package\/(test|node_modules|\.github)\//); // only what a user needs
     assert.match(listed, /package\/src\/cli\.js/);
+    assert.match(listed, /package\/docs\/plan-guide\.md/); // the guide travels with the tool
 
     const prefix = path.join(dir, 'prefix');
     npm(['install', '--global', '--prefix', prefix, path.join(dir, tarball)], dir);
@@ -31,6 +32,9 @@ test('the packed package installs and its command runs', { skip: !process.env.IN
     const schema = run('schema');
     assert.equal(schema.status, 0);
     assert.equal(JSON.parse(schema.stdout).title, 'whereabouts plan');
+    const guide = run('guide');
+    assert.equal(guide.status, 0);
+    assert.match(guide.stdout, /^# Writing a plan/);
     const bad = run('apply', '[{"action":"nope"}]'); // rejected on its shape alone, or for want of a login; either way no crash
     assert.ok([2, 3].includes(bad.status), `exit ${bad.status}: ${bad.stderr}`);
     assert.equal(JSON.parse(bad.stdout).ok, false);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Command-line interface, built to be called by a program or an LLM agent:
-// every command prints exactly one JSON document on stdout and sets an exit code.
+// every command prints exactly one JSON document on stdout and sets an exit code (help and guide print text).
 import { parseArgs } from 'node:util';
 import fs from 'node:fs';
 import * as keychain from './keychain.js';
@@ -22,8 +22,9 @@ const HELP = `whereabouts: read and change WADA Athlete Center whereabouts. Outp
   whereabouts apply PLAN --stage       preview: checks the plan can be sent and changes nothing
                                        PLAN is the JSON itself (one step or a list), a file, or "-" for stdin
   whereabouts schema                   JSON Schema of a plan
+  whereabouts guide                    how to write a plan: every step and field, with examples (plain text)
 
-It cannot submit a quarter. Dates are YYYY-MM-DD.
+It cannot submit a quarter. Dates are YYYY-MM-DD. Read `whereabouts guide` before writing a plan.
 Exit codes: 0 ok, 1 failed, 2 plan or arguments rejected, 3 not logged in.`;
 
 const EXIT = { ok: 0, failed: 1, rejected: 2, notLoggedIn: 3 };
@@ -100,6 +101,10 @@ async function main() {
     }
     case 'schema':
       emit(PLAN_SCHEMA);
+      return EXIT.ok;
+    case 'guide':
+      // Like help, this is text for reading, not a JSON document. The guide ships with the package.
+      console.log(fs.readFileSync(new URL('../docs/plan-guide.md', import.meta.url), 'utf8'));
       return EXIT.ok;
     default:
       return fail('usage', `Unknown command "${cmd}". Run: whereabouts help`);

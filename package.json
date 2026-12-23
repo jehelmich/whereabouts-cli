@@ -22,7 +22,8 @@
     "whereabouts": "src/cli.js"
   },
   "files": [
-    "src"
+    "src",
+    "docs/plan-guide.md"
   ],
   "engines": {
     "node": ">=20"
