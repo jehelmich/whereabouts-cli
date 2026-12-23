@@ -19,7 +19,7 @@ written.
 
 2. Write the plan and save it, for example as `plan.json`.
 
-3. Check it. With `--stage`, nothing is changed:
+3. Preview it. With `--stage`, nothing is changed:
 
    ```bash
    whereabouts apply plan.json --stage
@@ -27,6 +27,10 @@ written.
 
    Every step comes back `ready` or `blocked` with a reason. New addresses are looked
    up now, and a `ready` address step shows the address as it will be stored.
+
+   `ready` means the step can be sent: the plan is well-formed and the addresses,
+   entry ids and quarters it names are there. It does not mean the service will accept
+   the entry. The service has no trial run, so that is only known in step 4.
 
 4. Carry it out. Without `--stage`, each step is saved to the account as it runs; there
    is no undo:

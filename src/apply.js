@@ -47,7 +47,7 @@ export async function runPlan(client, plan, execute) {
     }
   }
   if (blocked.some(Boolean)) return rejected('plan_blocked', 'The plan does not fit the account as it is now; nothing was changed.', { steps: report });
-  if (!execute) return { outcome: 'ok', doc: { ok: true, applied: false, message: 'The plan fits the account and nothing was changed. Run it again without --stage to carry it out.', steps: report } };
+  if (!execute) return { outcome: 'ok', doc: { ok: true, applied: false, message: 'The plan can be sent: its addresses, entry ids and quarters are all there. Nothing was changed. The service only judges the entries themselves when they are saved, so a step can still be refused then. Run it again without --stage to carry it out.', steps: report } };
 
   let failed = false;
   let loggedOut = false; // the session ended while the plan was running

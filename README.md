@@ -73,7 +73,7 @@ You do not need to be technical.
   on the website.
 - **What it writes is real.** `whereabouts apply` saves every step to your account
   straight away, as if entered on the website. There is no draft and no undo; a wrong
-  entry is corrected by deleting it. To see first what a plan would do, add `--stage`:
+  entry is corrected by deleting it. To preview a plan first, add `--stage`:
   then nothing is written.
 - **It is small enough to check.** A few source files, one dependency (the browser for
   the login window), and the code is all here to read.
@@ -147,8 +147,12 @@ Read this section if you are an agent using the tool.
 - **You cannot submit a quarter.** The tool has no such command. After changes, tell the
   person to review and submit on the website.
 - **`apply` writes, at once and for real.** There is no draft and no rollback. Always
-  run `apply PLAN --stage` first: it checks everything and changes nothing. Show the
-  person the step descriptions, and run it without `--stage` only once they agree.
+  run `apply PLAN --stage` first: a preview that changes nothing. Show the person the
+  step descriptions, and run it without `--stage` only once they agree.
+- **A preview is not a verdict.** `--stage` confirms that the plan can be sent: its
+  shape, that every address tag and entry id exists, that the quarter is open, and that
+  new addresses can be found. The service has no dry run, so whether it accepts each
+  entry is only known when the step is saved. A `ready` plan can still stop at a step.
 - **Snapshot before you plan.** Addresses are named by their `tag`; an entry to delete
   is named by its `id`. Both come from a snapshot. Take a new one after every `apply`.
 - **The service validates, not the tool.** The tool stops only what cannot be sent. What
@@ -166,7 +170,7 @@ The routine: `snapshot`, write the plan from the [plan guide](docs/plan-guide.md
 | `whereabouts logout` | Removes the saved session |
 | `whereabouts snapshot [--date D] [--days]` | Addresses, entries and issues of the quarter containing `D` |
 | `whereabouts snapshot --issues [--date D]` | Only what is still open in that quarter |
-| `whereabouts apply PLAN --stage` | Checks the plan; changes nothing |
+| `whereabouts apply PLAN --stage` | Preview: checks the plan can be sent; changes nothing |
 | `whereabouts apply PLAN` | Checks the plan, then carries it out |
 | `whereabouts schema` | The plan format as JSON Schema |
 

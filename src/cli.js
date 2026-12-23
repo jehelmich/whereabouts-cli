@@ -19,7 +19,7 @@ const HELP = `whereabouts: read and change WADA Athlete Center whereabouts. Outp
   whereabouts snapshot --issues [--date D]
                                        only the open issues of that quarter
   whereabouts apply PLAN               check the plan, then carry it out: every step is saved to the account
-  whereabouts apply PLAN --stage       check only: says what would happen and changes nothing
+  whereabouts apply PLAN --stage       preview: checks the plan can be sent and changes nothing
                                        PLAN is the JSON itself (one step or a list), a file, or "-" for stdin
   whereabouts schema                   JSON Schema of a plan
 
