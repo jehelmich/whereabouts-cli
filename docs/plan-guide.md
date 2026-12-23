@@ -61,6 +61,10 @@ Steps run in the order written, and the check in step 3 follows the same order.
   before it are saved and stay saved. The failed step shows the reason, in the service's
   own words where it gave any, and the output's `remaining` is the failed step plus all
   later ones. Correct the first step of `remaining` and run that as your next plan.
+- **A login can end while a plan runs.** WADA ends sessions when it chooses, sometimes
+  within the hour. The plan then stops with `not_logged_in`, and nothing is undone. Run
+  `whereabouts login`, take a snapshot to see whether the step it stopped at was saved,
+  and run `remaining`, without its first step if it was.
 
 ## A complete example
 
@@ -301,5 +305,6 @@ Entries made with that address stay as they are.
 | `cannot cross a calendar quarter` | Split the step at the quarter boundary. The service refuses such an entry |
 | `The service refused this: …` | The service's own message for that step. Correct the step and run `remaining` |
 | `start and end are required` | Add both times as `HH:MM` |
+| `Not logged in` | Run `whereabouts login`; see the order of steps for a plan that stopped halfway |
 
 `whereabouts schema` prints the same rules as a JSON Schema, for programs.

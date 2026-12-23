@@ -106,3 +106,21 @@ test('an address that cannot be pinned down blocks the whole plan before the fir
     assert.equal(b.state.calls.filter((c) => c.operationId === OPS.saveAddress).length, 0);
   }
 });
+
+test('a session that ends while a plan runs is reported as such, with what is left to run', async () => {
+  const { b, client } = setup();
+  b.addOccurrence('Training', 'Club', Date.UTC(2027, 0, 10));
+  const post = client.post;
+  let saves = 0;
+  client.post = async (body) => {
+    if (body.operationId === OPS.saveEntry && ++saves === 2) throw Object.assign(new Error('Not logged in (the session has ended). Run: whereabouts login'), { code: 'not_logged_in' });
+    return post(body);
+  };
+  const { outcome, doc } = await runPlan(client, plan, true);
+  assert.equal(outcome, 'notLoggedIn');
+  assert.deepEqual(doc.steps.map((s) => s.status), ['done', 'done', 'failed']);
+  assert.deepEqual([doc.error.code, doc.error.step], ['not_logged_in', 3]);
+  assert.match(doc.error.message, /session ended at step 3.*Log in again, take a snapshot/);
+  assert.deepEqual(doc.remaining, plan.slice(2));
+});
+

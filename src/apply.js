@@ -8,7 +8,7 @@ import { BackendError } from './client.js';
  * @param {import('./client.js').Client} client
  * @param {unknown} plan parsed JSON
  * @param {boolean} execute false = check only, change nothing
- * @returns {Promise<{outcome: 'ok'|'rejected'|'failed', doc: object}>}
+ * @returns {Promise<{outcome: 'ok'|'rejected'|'failed'|'notLoggedIn', doc: object}>}
  */
 const ACTIONS = {
   add: (c, s) => c.add(s), delete: (c, s) => c.delete(s),
@@ -50,6 +50,7 @@ export async function runPlan(client, plan, execute) {
   if (!execute) return { outcome: 'ok', doc: { ok: true, applied: false, message: 'The plan fits the account and nothing was changed. Run it again without --stage to carry it out.', steps: report } };
 
   let failed = false;
+  let loggedOut = false; // the session ended while the plan was running
   for (const [i, step] of steps.entries()) {
     if (failed) { report[i].status = 'not_attempted'; continue; }
     try {
@@ -59,6 +60,7 @@ export async function runPlan(client, plan, execute) {
       if (result.address) report[i].address = result.address;
     } catch (e) {
       failed = true;
+      loggedOut = e.code === 'not_logged_in';
       report[i].status = 'failed';
       report[i].error = e.message;
     }
@@ -67,8 +69,11 @@ export async function runPlan(client, plan, execute) {
     // Nothing is rolled back: steps marked done are saved. What is left to do is the failed step,
     // once corrected, and those after it, handed back as a plan that can be run as it is.
     const at = report.findIndex((r) => r.status === 'failed');
-    return { outcome: 'failed', doc: { ok: false, applied: true, submitted: false,
-      error: { code: 'failed', step: at + 1, message: `Step ${at + 1} failed: ${report[at].error} Steps before it are saved and stay saved; steps after it were not attempted. Correct step ${at + 1} and run the plan in "remaining".` },
+    const message = loggedOut
+      ? `The session ended at step ${at + 1}. Steps before it are saved and stay saved; steps after it were not attempted. Log in again, take a snapshot to see whether step ${at + 1} was saved, and run the plan in "remaining" (without its first step if it was).`
+      : `Step ${at + 1} failed: ${report[at].error} Steps before it are saved and stay saved; steps after it were not attempted. Correct step ${at + 1} and run the plan in "remaining".`;
+    return { outcome: loggedOut ? 'notLoggedIn' : 'failed', doc: { ok: false, applied: true, submitted: false,
+      error: { code: loggedOut ? 'not_logged_in' : 'failed', step: at + 1, message },
       steps: report, remaining: plan.slice(at) } };
   }
   return { outcome: 'ok', doc: { ok: true, applied: true, submitted: false, steps: report } };

@@ -68,8 +68,7 @@ You do not need to be technical.
   whose address is fixed in the code, and WADA's login page in the login window. Nothing is sent to the
   author, to a cloud service or to anyone else, and there is no telemetry.
 - **Your whereabouts are not stored by the tool.** They are read from WADA and printed
-  in the terminal, nothing more. The one exception is yours to choose: `snapshot --out
-  FILE` also saves that printout to a file, readable by your user only.
+  in the terminal, nothing more.
 - **It cannot submit a quarter.** There is no such command. A person reviews and submits
   on the website.
 - **What it writes is real.** `whereabouts apply` saves every step to your account
@@ -135,6 +134,8 @@ the tool never does is submit the quarter; that stays a person's click on the we
 # Technical reference
 
 Everything below is for agents, developers and anyone who wants to check how it works.
+How to write a plan, with every step and field, is in the
+**[plan guide](docs/plan-guide.md)**; it is not repeated here.
 
 ## For agents: the contract
 
@@ -145,23 +146,37 @@ Read this section if you are an agent using the tool.
 - **You cannot log in.** On exit code `3`, ask the person to run `whereabouts login`.
 - **You cannot submit a quarter.** The tool has no such command. After changes, tell the
   person to review and submit on the website.
-- **Applied steps are saved for real, at once.** Not submitting is not the same as not
-  saving: there is no draft and no rollback.
-- **`apply` writes.** Always run `apply PLAN --stage` first: it checks everything and
-  changes nothing. Show the person the step descriptions, and run it without `--stage`
-  only once they agree.
-- Entries are addressed by `type`, `name` and a `date`, never by an id.
-- After any `apply`, take a new snapshot before planning further changes.
+- **`apply` writes, at once and for real.** There is no draft and no rollback. Always
+  run `apply PLAN --stage` first: it checks everything and changes nothing. Show the
+  person the step descriptions, and run it without `--stage` only once they agree.
+- **Snapshot before you plan.** Addresses are named by their `tag`; an entry to delete
+  is named by its `id`. Both come from a snapshot. Take a new one after every `apply`.
+- **The service validates, not the tool.** The tool stops only what cannot be sent. What
+  the service refuses comes back in its own words on the step that caused it.
 
-### 1. Read
+The routine: `snapshot`, write the plan from the [plan guide](docs/plan-guide.md),
+`apply --stage`, show the person, `apply`, `snapshot --issues`.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `whereabouts login` | Opens a window where a person logs in |
+| `whereabouts status` | Is the session valid, and are writes allowed |
+| `whereabouts logout` | Removes the saved session |
+| `whereabouts snapshot [--date D] [--days]` | Addresses, entries and issues of the quarter containing `D` |
+| `whereabouts snapshot --issues [--date D]` | Only what is still open in that quarter |
+| `whereabouts apply PLAN --stage` | Checks the plan; changes nothing |
+| `whereabouts apply PLAN` | Checks the plan, then carries it out |
+| `whereabouts schema` | The plan format as JSON Schema |
+
+`PLAN` is the JSON itself (one step or a list), a file, or `-` for stdin.
+
+### What a snapshot holds
 
 ```bash
 whereabouts snapshot --date 2027-01-15
 ```
-
-Returns the calendar quarter containing the date. `--out FILE` also saves it (readable
-by the owner only); `--days` adds one row per entry per day, each with the `entry` id it belongs to;
-`--issues` returns only `quarter` and `issues`, to see what is still open.
 
 ```json
 {
@@ -184,120 +199,37 @@ by the owner only); `--days` adds one row per entry per day, each with the `entr
 }
 ```
 
-- `addresses[].tag` is what a plan's `address` refers to. An entry's `name` is the tag of
-  its address (for travel: `"Start / End"`).
-- `entries` are the entries as the service stores them: a single day or a series over a
-  range. `missingDates` are days removed from inside a series.
-- A `competition` or `travel` entry over several days is one event, not a series:
-  `start` is the time on `from`, `end` the time on `until`.
+- `addresses[].tag` is what a plan's `address` refers to.
 - `entries[].id` is the service's own id of the entry. It stays the same between
   snapshots, and it is the only way a plan names an entry to delete.
-- `type` is `training` (all day), `overnight`, `timeslot` (the 60-minute testing slot),
-  `travel` or `competition`.
+- `entries` are the entries as the service stores them. `overnight`, `timeslot` (the
+  60-minute testing slot) and `training` (all day) repeat on each day from `from` to
+  `until`; `missingDates` are days removed from inside such a series. A `competition`
+  or `travel` entry is one event: `start` is the time on `from`, `end` the time on
+  `until`.
+- An entry's `name` is the tag its address had when the entry was made (for travel:
+  `"Start / End"`).
 - An `overnight` on a date is the night that **starts** that evening.
 - `start` and `end` are local times at the address.
 - `issues` are days the service flags: `MISS` missing, `OVLP` overlap, `INCP` incomplete,
   `DUPL` duplicate. `date` is `null` for a flag on the quarter as a whole. A complete day
   has an overnight, a timeslot and a training entry.
+- `--days` adds one row per entry per day, each with the `entry` id it belongs to.
 
-### 2. Change
+### What `apply` answers
 
-A plan is a list of steps. **[docs/plan-guide.md](docs/plan-guide.md) is the full guide**:
-every step, every field, the order steps must come in, and worked examples. A summary
-follows here. `whereabouts schema` prints the JSON Schema.
+A plan is a list of steps; the [plan guide](docs/plan-guide.md) has all of them.
 
 ```json
 [
   { "action": "delete", "id": "00000000-0000-0000-0000-000000000000_M_OV_FT_1797355998636_2027_1", "scope": "all" },
-  { "action": "add", "type": "overnight", "address": "Home", "from": "2027-01-09", "until": "2027-01-31",
-    "start": "23:00", "end": "05:00", "phone": "+00 000 000" },
-  { "action": "add", "type": "timeslot", "address": "Home", "from": "2027-01-10", "until": "2027-01-31",
-    "start": "07:00", "end": "08:00" },
-  { "action": "add", "type": "training", "address": "Club", "from": "2027-01-10", "until": "2027-01-31" }
+  { "action": "add", "type": "overnight", "address": "Home", "from": "2027-01-09", "until": "2027-01-31", "start": "23:00", "end": "05:00" }
 ]
 ```
 
-Check it first; this changes nothing:
-
-```bash
-whereabouts apply plan.json --stage
-```
-
-Then carry it out:
-
-```bash
-whereabouts apply plan.json
-```
-
-Pass the plan as the argument itself, as a file, or as `-` for stdin. A single step
-needs no list around it:
-
-```bash
-whereabouts apply '{"action":"add","type":"training","address":"Club","from":"2027-01-10","until":"2027-01-31"}'
-```
-
-**add**: `type` is `training`, `overnight`, `timeslot`, `competition` or `travel`.
-`until` is inclusive and defaults to `from`. `training` is all-day; the others need
-`start` and `end`. An entry cannot cross a
-calendar quarter; split it.
-
-A `competition` has no title of its own: it is shown under the tag of its address. A
-`travel` entry goes from `address` to `to`, with a `transport` of `plane`, `train`,
-`boat` or `other`, and an optional `booking` reference.
-
-`overnight`, `timeslot` and `training` repeat on every day of the range. A competition
-or a journey is one event: with `until` it starts at `start` on `from` and ends at `end`
-on `until`, as the website's "Multi Day" choice does, and it is stored and shown as one
-entry. A journey that arrives after midnight is therefore `until` the next day.
-
-```json
-{ "action": "add", "type": "travel", "address": "Hotel", "to": "Home", "transport": "plane", "booking": "ABC123", "from": "2027-01-09", "start": "15:30", "end": "22:00" }
-```
-
-**add_address**: adds an address to the address book, which later steps of the same plan
-can use.
-
-```json
-{ "action": "add_address", "tag": "Regatta course", "country": "Germany", "city": "Brandenburg an der Havel", "street": "Beetzseeufer" }
-```
-
-`country` is the English name or three-letter code. `city` and `street` are looked up by
-the service; `street` is a street name without a house number. Optional details go in
-fields of their own: `houseNumber`, `door`, `building`, `floor`, `notes`.
-
-Same-named places are told apart by the street: a place counts only if the street (and
-`postalCode`, if given) is found there. If what was given still fits several places or
-streets, or none, the plan is refused **before anything is saved**, also with `--stage`,
-and the error lists the candidates. Then repeat it with `postalCode`, with `cityId`, or `"streetAsTyped": true` to store the street
-line exactly as given (for places without street names; such an address has no postal
-code and is located at the city centre).
-
-**edit_address**: renames an address (`newTag`) or changes its optional details; an
-empty string clears one. Where the address is cannot be changed: delete it and add anew.
-
-```json
-{ "action": "edit_address", "tag": "Home", "newTag": "Parents", "houseNumber": "24", "floor": "" }
-```
-
-**delete_address**: `{ "action": "delete_address", "tag": "Old flat" }`. Entries already
-made with an address keep their own copy of it, under the tag it had when they were
-made; renaming or deleting the address does not change them.
-
-**delete**: an entry is removed by its `id` from a snapshot, and by nothing else.
-`scope: "all"` removes the whole entry; `scope: "this"` removes one day and leaves the
-rest; `scope: "following"` removes that day and every later day of the entry. `this` and
-`following` need the `date` of the day meant. `type` and `name` are optional: given,
-they are compared with the entry the id points to, and the plan is blocked if they
-differ.
-
-```json
-{ "action": "delete", "id": "00000000-0000-0000-0000-000000000000_M_OV_FT_1797355998636_2027_1", "date": "2027-01-20", "scope": "following", "type": "overnight", "name": "Home" }
-```
-
-With `--stage` the plan is checked against the account and each step comes back `ready`
-or `blocked` with a reason; new addresses are looked up as part of that, and a `ready`
-address step shows the address as the service will store it. Without `--stage` the same
-check runs first, and only if every step is `ready` are the steps carried out, in order:
+With `--stage`, each step comes back `ready` or `blocked` with a reason, and a new
+address shows as the service will store it. Without `--stage` the same check runs first,
+and only if every step is `ready` are the steps carried out, in order. If one fails:
 
 ```json
 {
@@ -305,43 +237,26 @@ check runs first, and only if every step is `ready` are the steps carried out, i
   "error": { "code": "failed", "step": 2, "message": "Step 2 failed: The service refused this: UntilDate: Please enter a valid until date Steps before it are saved and stay saved; steps after it were not attempted. Correct step 2 and run the plan in \"remaining\"." },
   "steps": [
     { "step": 1, "description": "delete entry 00000000-…_M_OV_FT_1797355998636_2027_1: the whole entry", "status": "done" },
-    { "step": 2, "description": "add overnight at \"Home\", 2027-01-09 to 2027-01-31, 23:00-05:00", "status": "failed", "error": "The service refused this: UntilDate: Please enter a valid until date" },
-    { "step": 3, "description": "…", "status": "not_attempted" }
+    { "step": 2, "description": "add overnight at \"Home\", 2027-01-09 to 2027-01-31, 23:00-05:00", "status": "failed", "error": "The service refused this: UntilDate: Please enter a valid until date" }
   ],
-  "remaining": [ { "action": "add", "type": "overnight", "…": "…" }, { "…": "…" } ]
+  "remaining": [ { "action": "add", "type": "overnight", "…": "…" } ]
 }
 ```
 
-Each step carries its own status and, if it failed, its own error. When the service
-refuses something, the error quotes the service word for word. Nothing is rolled back:
-`done` steps are saved. `remaining` is the failed step and those after it, exactly as
-given, so the fix is to correct its first step and run it as the next plan.
-
-Things to know when planning:
-
-- **Snapshot first.** Deletes need ids, and ids come from a snapshot. An entry a plan
-  adds gets its id when it is saved, so it shows in the next snapshot.
-- **There is no edit.** To change an entry, delete it and add its replacement.
-- **Unknown fields are rejected**, so a misspelt `until` cannot silently become a single day.
-- **The service validates, not the tool.** The tool stops only what cannot be sent: a
-  missing or misspelt field, a date that is not a date, an address tag or entry id that
-  is not there, a new address that cannot be found, a quarter the service will not open
-  or an entry that crosses one. Everything else is sent as written. What the service
-  refuses comes back in its own words on the step that caused it; what it stores but
-  does not like comes back as `issues`. A plan may pass through such a state on the way
-  to a good one.
-- **The tool does not merge, split or de-duplicate.** Each `add` creates exactly the entry
-  asked for; overlaps show up as `issues` in the next snapshot. Choosing ranges is up to
-  the caller. One entry per stay is easiest to maintain; `scope: "this"` leaves a hole
-  in a series.
-- **Not supported:** changing an entry in place (delete it and add it again) and
-  submitting a quarter. Submission stays on the website, by a person.
+- Each step has its own `status` (`ready`, `blocked`, `done`, `failed`,
+  `not_attempted`) and, if it failed, its own `error`. A refusal by the service is
+  quoted word for word.
+- Nothing is rolled back: `done` steps are saved.
+- `remaining` is the failed step and those after it, as they were given. Correct its
+  first step and run it as the next plan.
+- The tool does not merge, split or de-duplicate. Each `add` creates exactly the entry
+  asked for; what the service does not like shows up as `issues` in the next snapshot.
 - Each step takes one to three seconds.
 
 Error codes: `not_logged_in`, `invalid_plan` (shape; has `problems`), `plan_blocked`
 (does not fit the account; see `steps`), `service_changed`, `failed`, `usage`.
 
-### 3. Session
+### Sessions
 
 ```bash
 whereabouts status
@@ -351,8 +266,16 @@ whereabouts status
 { "ok": true, "loggedIn": true, "loggedInAt": "2026-12-22T10:36:10.758Z", "writesAllowed": true, "serviceChanges": [] }
 ```
 
-`writesAllowed: false` means Athlete Center has changed since this tool was written.
-Reads may still work; `apply` is refused until the tool is updated.
+- `writesAllowed: false` means Athlete Center has changed since this tool was written.
+  Reads may still work; `apply` is refused until the tool is updated.
+- **A session can end at any time.** WADA decides how long a login lasts and does not
+  say. Sessions have lasted several hours, and one ended after about twenty minutes.
+  The tool cannot extend one. Any command then answers `not_logged_in` with exit code
+  `3`, and a person has to run `whereabouts login` again.
+- **If that happens while a plan runs,** the answer is `not_logged_in` with the step it
+  stopped at and `remaining`. Steps before it are saved. After logging in, take a
+  snapshot to see whether the stopped step was saved, then run `remaining`, without its
+  first step if it was.
 
 ## Install
 
@@ -377,8 +300,8 @@ whereabouts login
 The first login downloads the browser used for the login window (once, about 150 MB).
 A window opens and the person logs in with password and authenticator code. The tool
 types nothing; it copies the resulting session cookie into the system's credential store
-and closes the window. How long a session lasts is not yet known; when it ends, commands
-exit with code `3`.
+and closes the window. A session ends when WADA ends it, sometimes within the hour;
+commands then exit with code `3` and you log in again.
 
 The session cookie is the only thing stored, encrypted and tied to your user account:
 
@@ -392,33 +315,6 @@ There is no plain-file fallback: without a credential store, login fails and say
 Day-to-day use is on macOS; Linux and Windows are covered by the automated tests only.
 
 ## How it works inside
-
-### Example output
-
-The pictures below are the tool's real output, run against an invented account
-(`docs/make-screenshots.mjs` regenerates them). Each command prints one JSON document.
-
-**1. Check a plan.** With `--stage`, nothing is changed; you see what would happen.
-
-![Checking a plan: three steps reported ready, nothing applied](docs/1-check.png)
-
-**2. Carry it out.** Without `--stage`, each step is done in order and reports how many days
-it created. The entries are saved at that moment. `"submitted": false` is a reminder that submitting
-the quarter stays with you.
-
-![Applying the plan: three steps done](docs/2-apply.png)
-
-**3. Confirm.** A snapshot reads the quarter back from the service: addresses, entries,
-and any days still flagged as incomplete.
-
-![Snapshot showing the three new entries and no issues](docs/3-confirm.png)
-
-**4. Mistakes are refused before anything is written.** A misspelt address tag or an
-entry id that is not there blocks the whole plan.
-
-![A plan refused: unknown address tag and an entry id that is not there](docs/4-refused.png)
-
-Against the real service each step takes one to three seconds.
 
 ### Safeguards
 
@@ -437,7 +333,8 @@ Against the real service each step takes one to three seconds.
 - `whereabouts status` says whether the session is valid and whether writes are allowed.
   If WADA has changed something the tool relies on, `serviceChanges` lists what, and
   writes stay blocked until the tool is updated. Reading still works where it can.
-- Exit code `3` means the session has ended: run `whereabouts login` again.
+- Exit code `3` means the session has ended: run `whereabouts login` again. See
+  [Sessions](#sessions) for a session that ends while a plan runs.
 - **A plan is not a transaction.** The whole plan is checked against the account before
   the first write, so most mistakes stop it with nothing changed. Once it runs, steps are
   saved one by one and each is confirmed by reading back; the service offers no way to

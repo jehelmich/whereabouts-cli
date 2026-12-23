@@ -7,7 +7,7 @@ export const ORIGIN = 'https://actr.wada-ama.org';
 const REQUEST_TIMEOUT_MS = 30000;
 
 export class SessionExpired extends Error {
-  constructor() { super('Not logged in (the session has ended). Run: whereabouts login'); }
+  constructor() { super('Not logged in (the session has ended). Run: whereabouts login'); this.code = 'not_logged_in'; }
 }
 
 /**

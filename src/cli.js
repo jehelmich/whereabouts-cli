@@ -14,7 +14,7 @@ const HELP = `whereabouts: read and change WADA Athlete Center whereabouts. Outp
   whereabouts status                   is the session valid, and are writes allowed
   whereabouts logout                   remove the saved session
 
-  whereabouts snapshot [--date D] [--days] [--out FILE]
+  whereabouts snapshot [--date D] [--days]
                                        addresses, entries and issues of the quarter containing D
   whereabouts snapshot --issues [--date D]
                                        only the open issues of that quarter
@@ -68,7 +68,7 @@ async function apply(planText, execute) {
 async function main() {
   const { values: o, positionals: [cmd, file] } = parseArgs({
     allowPositionals: true,
-    options: { stage: { type: 'boolean' }, yes: { type: 'boolean' }, days: { type: 'boolean' }, issues: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, date: { type: 'string' }, out: { type: 'string' } },
+    options: { stage: { type: 'boolean' }, yes: { type: 'boolean' }, days: { type: 'boolean' }, issues: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, date: { type: 'string' } },
   });
   if (o.help || !cmd || cmd === 'help') { console.log(HELP); return EXIT.ok; }
   switch (cmd) {
@@ -88,7 +88,6 @@ async function main() {
     }
     case 'snapshot': {
       const doc = await snapshot((await open()).client, o.date, { withDays: o.days, issuesOnly: o.issues });
-      if (o.out) fs.writeFileSync(o.out, JSON.stringify(doc, null, 2), { mode: 0o600 }); // owner-only: it says where you sleep
       emit(doc);
       return EXIT.ok;
     }
