@@ -33,10 +33,10 @@ const plan = [
 const wrong = [{ action: 'add', type: 'training', address: 'Clubb', from: '2027-01-10' }, { action: 'delete', type: 'overnight', name: 'Home', date: '2027-02-01', scope: 'all' }];
 
 const shots = [
-  ['1-check', 'whereabouts apply plan.json', json((await runPlan(client, plan, false)).doc)],
-  ['2-apply', 'whereabouts apply plan.json --yes', json((await runPlan(client, plan, true)).doc)],
+  ['1-check', 'whereabouts apply plan.json --stage', json((await runPlan(client, plan, false)).doc)],
+  ['2-apply', 'whereabouts apply plan.json', json((await runPlan(client, plan, true)).doc)],
   ['3-confirm', 'whereabouts snapshot --date 2027-01-10', json(await snapshot('2027-01-10'))],
-  ['4-refused', `whereabouts apply '${JSON.stringify(wrong)}' --yes`, json((await runPlan(client, wrong, true)).doc)],
+  ['4-refused', `whereabouts apply '${JSON.stringify(wrong)}'`, json((await runPlan(client, wrong, true)).doc)],
 ];
 
 const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');

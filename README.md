@@ -72,9 +72,10 @@ You do not need to be technical.
   FILE` also saves that printout to a file, readable by your user only.
 - **It cannot submit a quarter.** There is no such command. A person reviews and submits
   on the website.
-- **What it writes is real.** With `--yes`, every step is saved to your account straight
-  away, as if entered on the website. There is no draft and no undo; a wrong entry is
-  corrected by deleting it. Without `--yes`, nothing is written.
+- **What it writes is real.** `whereabouts apply` saves every step to your account
+  straight away, as if entered on the website. There is no draft and no undo; a wrong
+  entry is corrected by deleting it. To see first what a plan would do, add `--stage`:
+  then nothing is written.
 - **It is small enough to check.** A few source files, one dependency (the browser for
   the login window), and the code is all here to read.
 
@@ -114,7 +115,7 @@ One command carries this one out (it is also in
 [docs/example-plan.json](docs/example-plan.json)):
 
 ```bash
-whereabouts apply docs/example-plan.json --yes
+whereabouts apply docs/example-plan.json
 ```
 
 The website now shows that week as complete,
@@ -146,10 +147,11 @@ Read this section if you are an agent using the tool.
   person to review and submit on the website.
 - **Applied steps are saved for real, at once.** Not submitting is not the same as not
   saving: there is no draft and no rollback.
-- **`apply` changes nothing unless `--yes` is given.** Run it without `--yes` first, show
-  the person the step descriptions, and add `--yes` only once they agree.
+- **`apply` writes.** Always run `apply PLAN --stage` first: it checks everything and
+  changes nothing. Show the person the step descriptions, and run it without `--stage`
+  only once they agree.
 - Entries are addressed by `type`, `name` and a `date`, never by an id.
-- After any `apply --yes`, take a new snapshot before planning further changes.
+- After any `apply`, take a new snapshot before planning further changes.
 
 ### 1. Read
 
@@ -209,6 +211,14 @@ follows here. `whereabouts schema` prints the JSON Schema.
 ]
 ```
 
+Check it first; this changes nothing:
+
+```bash
+whereabouts apply plan.json --stage
+```
+
+Then carry it out:
+
 ```bash
 whereabouts apply plan.json
 ```
@@ -217,11 +227,7 @@ Pass the plan as the argument itself, as a file, or as `-` for stdin. A single s
 needs no list around it:
 
 ```bash
-whereabouts apply '{"action":"add","type":"training","address":"Club","from":"2027-01-10","until":"2027-01-31"}' --yes
-```
-
-```bash
-whereabouts apply plan.json --yes
+whereabouts apply '{"action":"add","type":"training","address":"Club","from":"2027-01-10","until":"2027-01-31"}'
 ```
 
 **add**: `type` is `training`, `overnight`, `timeslot`, `competition` or `travel`.
@@ -251,9 +257,10 @@ can use.
 the service; `street` is a street name without a house number. Optional details go in
 fields of their own: `houseNumber`, `door`, `building`, `floor`, `notes`.
 
-If a lookup is ambiguous or finds nothing, the step fails **before anything is saved**
-and the error lists the candidates. Then repeat it with `cityId` (for same-named places),
-`postalCode` (for same-named streets), or `"streetAsTyped": true` to store the street
+Same-named places are told apart by the street: a place counts only if the street (and
+`postalCode`, if given) is found there. If what was given still fits several places or
+streets, or none, the plan is refused **before anything is saved**, also with `--stage`,
+and the error lists the candidates. Then repeat it with `postalCode`, with `cityId`, or `"streetAsTyped": true` to store the street
 line exactly as given (for places without street names; such an address has no postal
 code and is located at the city centre).
 
@@ -273,8 +280,10 @@ entry; `scope: "this"` removes that one day and leaves the rest; `scope: "follow
 removes that day and every later day of the same entry, keeping the earlier ones.
 Exactly one entry must match `type`, `name` and `date`.
 
-Without `--yes` the plan is checked against the account and each step comes back
-`ready` or `blocked` with a reason. With `--yes` steps run in order:
+With `--stage` the plan is checked against the account and each step comes back `ready`
+or `blocked` with a reason; new addresses are looked up as part of that, and a `ready`
+address step shows the address as the service will store it. Without `--stage` the same
+check runs first, and only if every step is `ready` are the steps carried out, in order:
 
 ```json
 {
@@ -316,7 +325,7 @@ whereabouts status
 ```
 
 `writesAllowed: false` means Athlete Center has changed since this tool was written.
-Reads may still work; `apply --yes` is refused until the tool is updated.
+Reads may still work; `apply` is refused until the tool is updated.
 
 ## Install
 
@@ -362,11 +371,11 @@ Day-to-day use is on macOS; Linux and Windows are covered by the automated tests
 The pictures below are the tool's real output, run against an invented account
 (`docs/make-screenshots.mjs` regenerates them). Each command prints one JSON document.
 
-**1. Check a plan.** Without `--yes`, nothing is changed; you see what would happen.
+**1. Check a plan.** With `--stage`, nothing is changed; you see what would happen.
 
 ![Checking a plan: three steps reported ready, nothing applied](docs/1-check.png)
 
-**2. Carry it out.** With `--yes`, each step is done in order and reports how many days
+**2. Carry it out.** Without `--stage`, each step is done in order and reports how many days
 it created. The entries are saved at that moment. `"submitted": false` is a reminder that submitting
 the quarter stays with you.
 

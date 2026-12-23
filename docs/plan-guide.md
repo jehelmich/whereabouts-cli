@@ -19,19 +19,23 @@ written.
 
 2. Write the plan and save it, for example as `plan.json`.
 
-3. Check it. Nothing is changed:
+3. Check it. With `--stage`, nothing is changed:
+
+   ```bash
+   whereabouts apply plan.json --stage
+   ```
+
+   Every step comes back `ready` or `blocked` with a reason. New addresses are looked
+   up now, and a `ready` address step shows the address as it will be stored.
+
+4. Carry it out. Without `--stage`, each step is saved to the account as it runs; there
+   is no undo:
 
    ```bash
    whereabouts apply plan.json
    ```
 
-   Every step comes back `ready` or `blocked` with a reason.
-
-4. Carry it out. Each step is saved to the account as it runs; there is no undo:
-
-   ```bash
-   whereabouts apply plan.json --yes
-   ```
+   The same check runs first. If any step is `blocked`, nothing is written.
 
 5. Look again with `whereabouts snapshot --issues`, then review and submit on the website.
 
@@ -46,8 +50,10 @@ Steps run in the order written, and the check in step 3 follows the same order.
 - **Deletes look at the account as it is before the plan starts.** A plan cannot delete
   an entry that the same plan adds. To replace an entry, put the `delete` first and the
   `add` after it.
-- **If a step fails, the plan stops.** Earlier steps stay saved. Take a new snapshot
-  before trying again.
+- **The whole plan is checked before the first step is saved.** A wrong tag, an address
+  that cannot be found or a delete that matches nothing stops it with nothing changed.
+- **If a step still fails while running, the plan stops.** Earlier steps stay saved. Take
+  a new snapshot before trying again.
 
 ## A complete example
 
@@ -56,7 +62,7 @@ address, a journey, and one competition day:
 
 ```json
 [
-  { "action": "add_address", "tag": "Home", "country": "Germany", "city": "Berlin", "cityId": "2950159", "street": "Unter den Linden", "houseNumber": "1" },
+  { "action": "add_address", "tag": "Home", "country": "Germany", "city": "Berlin", "street": "Unter den Linden", "postalCode": "10117", "houseNumber": "1" },
   { "action": "add_address", "tag": "Regatta course", "country": "Germany", "city": "Brandenburg an der Havel", "street": "An der Regattastrecke", "houseNumber": "1" },
 
   { "action": "delete", "type": "overnight", "name": "Flat", "date": "2027-01-10", "scope": "following" },
@@ -73,7 +79,7 @@ address, a journey, and one competition day:
 A single step needs no list around it and can be given directly:
 
 ```bash
-whereabouts apply '{"action":"add","type":"training","address":"Home","from":"2027-02-01","until":"2027-02-28"}' --yes
+whereabouts apply '{"action":"add","type":"training","address":"Home","from":"2027-02-01","until":"2027-02-28"}'
 ```
 
 ## Rules for every step
@@ -182,44 +188,47 @@ shows.
 | `city` | yes | City, town or village |
 | `street` | yes | Street name only, no house number |
 | `houseNumber`, `door`, `building`, `floor`, `notes` | no | Details, each in its own field |
-| `postalCode` | only if asked | Picks one of several streets with the same name |
-| `cityId` | only if asked | Picks one of several places with the same name |
+| `postalCode` | recommended | Tells apart streets, and places, that share a name |
+| `cityId` | only if asked | Picks one of several places with the same name, when the postal code cannot |
 | `streetAsTyped` | no | `true` keeps the street line exactly as you wrote it |
 
 ```json
 { "action": "add_address", "tag": "Club", "country": "Germany", "city": "Brandenburg an der Havel", "street": "An der Regattastrecke", "houseNumber": "1", "building": "Boathouse", "door": "B", "floor": "2", "notes": "Entrance at the back" }
 ```
 
-The service looks up the city and the street. If it finds several or none, the step
-fails **before anything is saved**, and the error lists what it found. Repeat the step
-with one of these:
+The service looks up the city and the street. You only need what is on an envelope:
+country, city, street, and the postal code where it matters.
 
-- Several places share the name: add the `cityId` from the list. Ids come from the
-  service; do not make one up.
+- **Several places with the same name** are told apart by the street. A place counts
+  only if the street is found there, together with the `postalCode` if you gave one. If
+  exactly one place is left, it is used.
+- **Several streets with the same name** in one place are told apart by `postalCode`.
 
-  ```json
-  { "action": "add_address", "tag": "Hotel", "country": "Germany", "city": "Berlin", "cityId": "2950159", "street": "Unter den Linden", "houseNumber": "1" }
-  ```
+If what you gave still fits more than one place or street, or none, the plan is refused
+and the error lists what was found. This happens during the check, also with `--stage`,
+so nothing has been saved. Then repeat the step with more detail:
 
-- Several streets share the name: add the `postalCode` of the one you mean.
+- Add or correct the `postalCode`.
 
   ```json
   { "action": "add_address", "tag": "Course", "country": "Germany", "city": "Brandenburg an der Havel", "street": "An der Regattastrecke", "postalCode": "14772", "houseNumber": "1" }
   ```
 
+- If the postal code cannot settle it, add the `cityId` of the place you mean, copied
+  from the error. Ids come from the service; do not make one up.
+
+  ```json
+  { "action": "add_address", "tag": "Hotel", "country": "Germany", "city": "Berlin", "cityId": "2950159", "street": "Unter den Linden", "houseNumber": "1" }
+  ```
+
 - The place has no street names, or the street is not found: set `streetAsTyped`. The
   address is then saved without a postal code and located at the centre of the place.
-  (Several villages share this example's name, so the service will also ask for a
-  `cityId`.)
+  With `streetAsTyped` there is no street to tell same-named places apart, so if the
+  name is shared (as this village's is) the error will ask for a `cityId` as well.
 
   ```json
   { "action": "add_address", "tag": "Rowing venue", "country": "Czech Republic", "city": "Račice", "street": "Račice 130", "streetAsTyped": true }
   ```
-
-This lookup happens only with `--yes`, because it is part of creating the address. A
-plan can therefore pass the check and still stop at an `add_address` step. Nothing is
-saved by that step, but earlier steps are. Putting new addresses at the top of the plan,
-or in a plan of their own, keeps that harmless.
 
 ## `edit_address`: rename or change details
 

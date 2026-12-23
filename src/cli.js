@@ -18,8 +18,8 @@ const HELP = `whereabouts: read and change WADA Athlete Center whereabouts. Outp
                                        addresses, entries and issues of the quarter containing D
   whereabouts snapshot --issues [--date D]
                                        only the open issues of that quarter
-  whereabouts apply PLAN               check a plan against the account; changes nothing
-  whereabouts apply PLAN --yes         check, then carry it out
+  whereabouts apply PLAN               check the plan, then carry it out: every step is saved to the account
+  whereabouts apply PLAN --stage       check only: says what would happen and changes nothing
                                        PLAN is the JSON itself (one step or a list), a file, or "-" for stdin
   whereabouts schema                   JSON Schema of a plan
 
@@ -68,7 +68,7 @@ async function apply(planText, execute) {
 async function main() {
   const { values: o, positionals: [cmd, file] } = parseArgs({
     allowPositionals: true,
-    options: { yes: { type: 'boolean' }, days: { type: 'boolean' }, issues: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, date: { type: 'string' }, out: { type: 'string' } },
+    options: { stage: { type: 'boolean' }, yes: { type: 'boolean' }, days: { type: 'boolean' }, issues: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, date: { type: 'string' }, out: { type: 'string' } },
   });
   if (o.help || !cmd || cmd === 'help') { console.log(HELP); return EXIT.ok; }
   switch (cmd) {
@@ -94,8 +94,10 @@ async function main() {
     }
     case 'apply': {
       if (!file) return fail('usage', 'apply needs a plan: the JSON itself, a file, or "-" to read it from stdin.');
+      // Up to 0.4, apply only wrote with --yes. Refuse the old flag instead of quietly meaning something else.
+      if (o.yes) return fail('usage', '--yes is gone: apply now carries the plan out by itself. To check a plan without changing anything, use --stage.');
       const inline = /^\s*[[{]/.test(file); // JSON given directly as the argument
-      return apply(inline ? file : fs.readFileSync(file === '-' ? 0 : file, 'utf8'), Boolean(o.yes));
+      return apply(inline ? file : fs.readFileSync(file === '-' ? 0 : file, 'utf8'), !o.stage);
     }
     case 'schema':
       emit(PLAN_SCHEMA);

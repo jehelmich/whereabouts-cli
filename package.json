@@ -1,6 +1,6 @@
 {
   "name": "whereabouts-cli",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Unofficial command-line helper for filing anti-doping whereabouts in WADA Athlete Center. Never submits a quarter.",
   "type": "module",
   "license": "MIT",
