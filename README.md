@@ -110,11 +110,10 @@ location for 6 to 12 September:
 
 The [plan guide](docs/plan-guide.md) explains how to write your own, with every option.
 
-One command carries this one out (it is also in
-[docs/example-plan.json](docs/example-plan.json)):
+Saved as `plan.json`, one command carries it out:
 
 ```bash
-whereabouts apply docs/example-plan.json
+whereabouts apply plan.json
 ```
 
 The website now shows that week as complete,

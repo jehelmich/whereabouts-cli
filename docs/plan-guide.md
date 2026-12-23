@@ -60,8 +60,10 @@ Steps run in the order written, and the check in step 3 follows the same order.
 - **The tool does not judge the result.** Two overnights on one day, a missing time
   slot, a slot of the wrong length, an end time before the start: the tool sends what
   you wrote. The service either stores it and lists an issue, which
-  `whereabouts snapshot --issues` shows, or refuses it, and you get its message. Only
-  what cannot be sent at all is stopped beforehand.
+  `whereabouts snapshot --issues` shows, or refuses it, and you get its message. An
+  overlap is stored and listed as an issue, not refused, so a plan may add the new
+  entry before or after removing the old one. Only what cannot be sent at all is
+  stopped beforehand.
 - **The whole plan is checked before the first step is saved.** A wrong tag, an address
   that cannot be found or an id that is not there stops it with nothing changed.
 - **If a step still fails while running, the plan stops.** Nothing is undone: the steps
@@ -281,6 +283,22 @@ line is caught: if they do not fit the entry, the plan is blocked.
 Ids belong to your account and to one entry. The ones on this page are made up.
 
 There is no "change" step. To change an entry, delete it and add the new one.
+
+**Away for a stretch.** The usual case: a long entry runs through the month and you are
+somewhere else for two weeks in the middle. An entry cannot be cut in the middle in one
+step. Cut it off from the first day away, add the stay, and add the old place again
+from the day you are back. Here an overnight at the flat is replaced from 1 to 14 March:
+
+```json
+[
+  { "action": "delete", "id": "00000000-0000-0000-0000-000000000000_M_OV_FT_1797934938276_2027_1", "date": "2027-03-01", "scope": "following" },
+  { "action": "add", "type": "overnight", "address": "Camp", "from": "2027-03-01", "until": "2027-03-14", "start": "23:00", "end": "05:00" },
+  { "action": "add", "type": "overnight", "address": "Flat", "from": "2027-03-15", "until": "2027-03-31", "start": "23:00", "end": "05:00" }
+]
+```
+
+Do the same for the time slot and the training entry. The days before 1 March stay as
+they are. For one or two days away, a `delete` with scope `this` per day is shorter.
 
 An entry's `name` is the tag its address had when the entry was made. Renaming or
 deleting the address later does not change the entry.
