@@ -67,8 +67,9 @@ You do not need to be technical.
 - **It talks to WADA only**, over HTTPS: the Athlete Center server your browser uses,
   whose address is fixed in the code, and WADA's login page in the login window. Nothing is sent to the
   author, to a cloud service or to anyone else, and there is no telemetry.
-- **Your whereabouts are not stored by the tool.** They are read from WADA, printed, and
-  gone, unless you ask for a file with `--out`, which is readable by your user only.
+- **Your whereabouts are not stored by the tool.** They are read from WADA and printed
+  in the terminal, nothing more. The one exception is yours to choose: `snapshot --out
+  FILE` also saves that printout to a file, readable by your user only.
 - **It cannot submit a quarter.** There is no such command. A person reviews and submits
   on the website.
 - **What it writes is real.** With `--yes`, every step is saved to your account straight
@@ -77,8 +78,17 @@ You do not need to be technical.
 - **It is small enough to check.** A few source files, one dependency (the browser for
   the login window), and the code is all here to read.
 
-If an LLM agent drives the tool, the agent sees what the tool prints: your addresses and
-entries. It never sees your password, your authenticator code or the session cookie.
+### If an AI agent drives it
+
+The agent sees what the tool prints: your addresses and your entries. That text goes to
+the company that runs the AI model, which will probably store it, for a while or for
+good, under its own terms. The tool cannot change that.
+
+- Only use an AI provider you would trust with where you sleep and train.
+- The agent never sees your password, your authenticator code or the session cookie.
+- **You do not need an AI at all.** Write the plan yourself in a text editor (it is a
+  short JSON list, see [the plan format](#2-change)) and run `whereabouts apply` on it.
+  Then nothing leaves your computer except what goes to WADA.
 
 ## See it work
 
