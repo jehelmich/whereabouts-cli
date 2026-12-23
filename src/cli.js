@@ -24,7 +24,7 @@ const HELP = `whereabouts: read and change WADA Athlete Center whereabouts. Outp
   whereabouts schema                   JSON Schema of a plan
   whereabouts guide                    how to write a plan: every step and field, with examples (plain text)
 
-It cannot submit a quarter. Dates are YYYY-MM-DD. Read `whereabouts guide` before writing a plan.
+It cannot submit a quarter. Dates are YYYY-MM-DD. Before writing a plan, run: whereabouts guide
 Exit codes: 0 ok, 1 failed, 2 plan or arguments rejected, 3 not logged in.`;
 
 const EXIT = { ok: 0, failed: 1, rejected: 2, notLoggedIn: 3 };
