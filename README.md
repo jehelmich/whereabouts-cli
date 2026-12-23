@@ -87,7 +87,7 @@ good, under its own terms. The tool cannot change that.
 - Only use an AI provider you would trust with where you sleep and train.
 - The agent never sees your password, your authenticator code or the session cookie.
 - **You do not need an AI at all.** Write the plan yourself in a text editor (it is a
-  short JSON list, see [the plan format](#2-change)) and run `whereabouts apply` on it.
+  short JSON list, see [the plan guide](docs/plan-guide.md)) and run `whereabouts apply` on it.
   Then nothing leaves your computer except what goes to WADA.
 
 ## See it work
@@ -192,7 +192,9 @@ by the owner only); `--days` adds one row per entry per day;
 
 ### 2. Change
 
-A plan is a list of steps. `whereabouts schema` prints its JSON Schema.
+A plan is a list of steps. **[docs/plan-guide.md](docs/plan-guide.md) is the full guide**:
+every step, every field, the order steps must come in, and worked examples. A summary
+follows here. `whereabouts schema` prints the JSON Schema.
 
 ```json
 [
