@@ -108,7 +108,9 @@ location for 6 to 12 September:
 ]
 ```
 
-One command carries it out (the plan is also in
+The [plan guide](docs/plan-guide.md) explains how to write your own, with every option.
+
+One command carries this one out (it is also in
 [docs/example-plan.json](docs/example-plan.json)):
 
 ```bash
