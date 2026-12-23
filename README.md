@@ -288,14 +288,20 @@ check runs first, and only if every step is `ready` are the steps carried out, i
 ```json
 {
   "ok": false, "applied": true, "submitted": false,
-  "error": { "code": "failed", "message": "A step failed; later steps were not attempted. Take a new snapshot before retrying." },
+  "error": { "code": "failed", "step": 2, "message": "Step 2 failed: The service refused this: UntilDate: Please enter a valid until date Steps before it are saved and stay saved; steps after it were not attempted. Correct step 2 and run the plan in \"remaining\"." },
   "steps": [
     { "step": 1, "description": "delete overnight \"Flat\" on 2027-01-10 (the whole entry)", "status": "done" },
-    { "step": 2, "description": "add overnight at \"Home\", 2027-01-09 to 2027-01-31, 23:00-05:00", "status": "failed", "error": "…" },
+    { "step": 2, "description": "add overnight at \"Home\", 2027-01-09 to 2027-01-31, 23:00-05:00", "status": "failed", "error": "The service refused this: UntilDate: Please enter a valid until date" },
     { "step": 3, "description": "…", "status": "not_attempted" }
-  ]
+  ],
+  "remaining": [ { "action": "add", "type": "overnight", "…": "…" }, { "…": "…" } ]
 }
 ```
+
+Each step carries its own status and, if it failed, its own error. When the service
+refuses something, the error quotes the service word for word. Nothing is rolled back:
+`done` steps are saved. `remaining` is the failed step and those after it, exactly as
+given, so the fix is to correct its first step and run it as the next plan.
 
 Things to know when planning:
 
@@ -419,8 +425,9 @@ Against the real service each step takes one to three seconds.
 - **A plan is not a transaction.** The whole plan is checked against the account before
   the first write, so most mistakes stop it with nothing changed. Once it runs, steps are
   saved one by one and each is confirmed by reading back; the service offers no way to
-  undo them together. A step that fails stops the plan, earlier steps stay saved, and
-  later steps are reported `not_attempted`. Take a new snapshot before retrying.
+  undo them together. A step that fails stops the plan and carries the reason, in the
+  service's own words where it gave any. Earlier steps stay saved, later steps are
+  reported `not_attempted`, and `remaining` holds what is left to run once corrected.
 - Do not run two plans, or a plan and the website, against the same account at the same
   time; the check and the writes are not locked against other changes.
 - The service is undocumented. `src/client.js` opens with notes on how it was observed

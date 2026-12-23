@@ -56,7 +56,7 @@ test('add refuses bad input before any write', async () => {
 
 test('a rejected save is reported as not saved', async () => {
   const b = fakeBackend({ rejectSave: true });
-  await assert.rejects(client(b).add({ type: 'Training', addressTag: 'Club', from: '2027-01-10' }), /rejected the entry: StartDate: Please enter a valid start date/);
+  await assert.rejects(client(b).add({ type: 'Training', addressTag: 'Club', from: '2027-01-10' }), /The service refused this: StartDate: Please enter a valid start date/);
 });
 
 test('delete needs exactly one match and verifies by reading again', async () => {

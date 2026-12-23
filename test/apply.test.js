@@ -47,7 +47,14 @@ test('a failing step stops the run and later steps are not attempted', async () 
   const { outcome, doc } = await runPlan(client, plan, true);
   assert.equal(outcome, 'failed');
   assert.deepEqual(doc.steps.map((s) => s.status), ['done', 'failed', 'not_attempted']);
-  assert.match(doc.steps[1].error, /rejected the entry/);
+  // The service's own words sit on the step that caused them, and nothing before it is undone.
+  assert.match(doc.steps[1].error, /The service refused this: StartDate: Please enter a valid start date/);
+  assert.equal(doc.steps[0].error, undefined);
+  assert.equal(b.state.occurrences.length, 0); // step 1, the delete, stays done
+  assert.equal(doc.error.step, 2);
+  assert.match(doc.error.message, /^Step 2 failed: The service refused this: StartDate.*Steps before it are saved and stay saved/);
+  // What is left comes back as a plan: the failed step and those after it, as they were given.
+  assert.deepEqual(doc.remaining, plan.slice(1));
 });
 
 test('a malformed plan or a changed service is rejected without any call that writes', async () => {

@@ -96,6 +96,12 @@ export function structureProblems(sessionData) {
 
 export class BackendError extends Error {}
 
+/** What the service itself said in an answer, word for word: field messages of a refusal, or an error description. */
+function serviceWords(json) {
+  const fields = (json?.datavalidation ?? []).flatMap((d) => d.errorFields ?? []).map((f) => `${f.name}: ${f.message}`);
+  return [...fields, json?.description, json?.message].filter((t) => typeof t === 'string' && t).join('; ');
+}
+
 /** Read a value that may be in `changes` or in the object's attributes. */
 export function value(json, obj, key) {
   const c = json.changes?.[obj.guid]?.[key];
@@ -176,7 +182,9 @@ export class Client {
     const body = { action: 'runtimeOperation', operationId, params, validationGuids: [], changes: state.changes ?? {}, objects: state.objects ?? [] };
     if (state.options) body.options = state.options;
     const { status, json } = await this.post(body);
-    if (status !== 200 || !json) throw new BackendError(`Backend answered ${status} for operation ${operationId}`);
+    if (status !== 200 || !json) throw new BackendError(`The service answered ${status}${serviceWords(json) ? `: ${serviceWords(json)}` : ''} (operation ${operationId})`);
+    // A refusal arrives as HTTP 200 with a `datavalidation` list. It is passed on in the service's own words.
+    if (json.datavalidation?.length) throw new BackendError(`The service refused this: ${serviceWords(json)}`);
     return json;
   }
 
@@ -366,8 +374,7 @@ export class Client {
     this.#assertStructure();
     const address = (await this.addresses()).get(spec.tag);
     if (!address) throw new Error(`No address tagged "${spec.tag}" in the address book`);
-    const json = await this.call(OPS.deleteAddress, { Address: { guid: address._guid } });
-    if (json.datavalidation?.length) throw new BackendError('The backend rejected the delete');
+    await this.call(OPS.deleteAddress, { Address: { guid: address._guid } });
     this.addressBook = undefined;
     if ((await this.addresses()).has(spec.tag)) throw new BackendError(`Delete was accepted but "${spec.tag}" is still in the address book`);
     return { deleted: true };
@@ -418,6 +425,7 @@ export class Client {
     const origin = await this.#place(spec.addressTag);
     const destination = travel ? await this.#place(spec.toAddressTag) : origin;
     const q = await this.quarter(spec.from);
+    // Observed 2026-12-23: a range ending in the next quarter is refused with "Please enter a valid until date".
     if (untilMs > q.end) throw new Error('An entry cannot span two quarters; split it at the quarter boundary');
 
     const draftJson = await this.call(OPS.newEntry,
@@ -458,10 +466,6 @@ export class Client {
     const saved = await this.call(OPS.saveEntry,
       { CalendarHelper: { guid: helper.guid }, CalendarEvent: { guid: draft.guid }, Athlete: { guid: this.athlete } },
       { changes, objects: [draft, helper, ...pickers.map((p) => p.obj)] });
-    if (saved.datavalidation?.length) {
-      const msgs = saved.datavalidation.flatMap((d) => d.errorFields ?? []).map((f) => `${f.name}: ${f.message}`);
-      throw new BackendError(`The backend rejected the entry: ${msgs.join('; ')}`);
-    }
     const result = ofType(saved, 'EventEngine.EventValidationResult').map((o) => flat(saved, o))[0];
     if (!result || result.IsValid !== true) throw new BackendError('The backend did not confirm the entry as valid; treat it as NOT saved and re-read');
     const expected = Math.round((untilMs - fromMs) / DAY_MS) + 1;
@@ -486,10 +490,9 @@ export class Client {
     const matches = q.occurrences.filter((o) => o.v.EventType === spec.type && o.v.Description === spec.name && String(o.v.FilterStartInt) === dateInt);
     if (matches.length !== 1) throw new Error(`Refusing to delete: ${matches.length} entries match ${spec.type} "${spec.name}" on ${spec.date} (need exactly 1)`);
     const o = matches[0];
-    const json = await this.call(OPS.deleteEntry,
+    await this.call(OPS.deleteEntry,
       { CalendarDisplayEvent: { guid: o.obj.guid }, IsSingleDelete: { value: spec.scope === 'this' }, IsAllEntries: { value: spec.scope === 'all' }, Athlete: { guid: this.athlete } },
       { changes: { [o.obj.guid]: o.changes, [q.helper.guid]: q.helperChanges }, objects: [o.obj, q.helper] });
-    if (json.datavalidation?.length) throw new BackendError('The backend rejected the delete');
     const after = await this.quarter(spec.date);
     // The quarter is read again: the day itself must be gone, and the rest of the entry must be what the scope promises.
     const sameEntry = after.occurrences.filter((x) => x.v.EventUID === o.v.EventUID);

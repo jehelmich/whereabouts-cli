@@ -57,8 +57,10 @@ Steps run in the order written, and the check in step 3 follows the same order.
   shows them. Only what would fail outright stops a plan.
 - **The whole plan is checked before the first step is saved.** A wrong tag, an address
   that cannot be found or a delete that matches nothing stops it with nothing changed.
-- **If a step still fails while running, the plan stops.** Earlier steps stay saved. Take
-  a new snapshot before trying again.
+- **If a step still fails while running, the plan stops.** Nothing is undone: the steps
+  before it are saved and stay saved. The failed step shows the reason, in the service's
+  own words where it gave any, and the output's `remaining` is the failed step plus all
+  later ones. Correct the first step of `remaining` and run that as your next plan.
 
 ## A complete example
 
@@ -272,7 +274,8 @@ Entries made with that address stay as they are.
 | `0 entries match …` | Check `type`, `name` and `date` against the snapshot. For an overnight, use the evening it starts |
 | `2 entries match …` | Two entries share that type, name and day; delete one on the website |
 | `covers a single day` | Travel and competition: remove `until`, one step per day |
-| `cannot cross a calendar quarter` | Split the step at the quarter boundary |
+| `cannot cross a calendar quarter` | Split the step at the quarter boundary. The service refuses such an entry |
+| `The service refused this: …` | The service's own message for that step. Correct the step and run `remaining` |
 | `start and end are required` | Add both times as `HH:MM` |
 
 `whereabouts schema` prints the same rules as a JSON Schema, for programs.

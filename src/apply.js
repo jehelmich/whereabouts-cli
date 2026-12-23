@@ -63,6 +63,13 @@ export async function runPlan(client, plan, execute) {
       report[i].error = e.message;
     }
   }
-  if (failed) return { outcome: 'failed', doc: { ok: false, applied: true, submitted: false, error: { code: 'failed', message: 'A step failed; later steps were not attempted. Take a new snapshot before retrying.' }, steps: report } };
+  if (failed) {
+    // Nothing is rolled back: steps marked done are saved. What is left to do is the failed step,
+    // once corrected, and those after it, handed back as a plan that can be run as it is.
+    const at = report.findIndex((r) => r.status === 'failed');
+    return { outcome: 'failed', doc: { ok: false, applied: true, submitted: false,
+      error: { code: 'failed', step: at + 1, message: `Step ${at + 1} failed: ${report[at].error} Steps before it are saved and stay saved; steps after it were not attempted. Correct step ${at + 1} and run the plan in "remaining".` },
+      steps: report, remaining: plan.slice(at) } };
+  }
   return { outcome: 'ok', doc: { ok: true, applied: true, submitted: false, steps: report } };
 }

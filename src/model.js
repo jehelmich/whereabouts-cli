@@ -194,7 +194,7 @@ export function checkPlan(plan) {
       const until = raw.until ?? raw.from;
       if (date(raw.from, 'from') && date(until, 'until')) {
         if (until < raw.from) bad('until is before from');
-        else if (quarterKey(until) !== quarterKey(raw.from)) bad('an entry cannot cross a calendar quarter; split it at the quarter boundary');
+        else if (quarterKey(until) !== quarterKey(raw.from)) bad('an entry cannot cross a calendar quarter (the service refuses it: "Please enter a valid until date"); split it at the quarter boundary');
       }
       const timed = type !== 'Training';
       if (type && timed && !(TIME.test(raw.start ?? '') && TIME.test(raw.end ?? ''))) bad('start and end are required as HH:MM');
