@@ -25,7 +25,8 @@ function eachDay(from, until) {
 
 function toDay(v, masters) {
   const master = masters.get(v.EventUID);
-  const timed = v.EventType !== 'Training';
+  // A training entry has times only if it was given some; without, the service lists it as 00:00 to 00:00.
+  const timed = v.EventType !== 'Training' || v.IsTimeSpecified === true || v.IsTimeSpecified === 'true';
   const first = isoDate(String(v.FilterStartInt));
   return {
     date: first,
@@ -107,7 +108,7 @@ export const PLAN_SCHEMA = {
         additionalProperties: false,
         properties: {
           action: { const: 'add' },
-          type: { enum: ['training', 'overnight', 'timeslot', 'competition', 'travel'], description: 'training is all-day; the others need start and end. travel and competition cover a single day: no until' },
+          type: { enum: ['training', 'overnight', 'timeslot', 'competition', 'travel'], description: 'training is all-day unless start and end are given; the others need start and end' },
           address: { type: 'string', description: 'A `tag` from the snapshot address list. For travel: where the journey starts' },
           to: { type: 'string', description: 'Travel only, required: tag of the address where the journey ends' },
           transport: { enum: ['plane', 'train', 'boat', 'other'], description: 'Travel only, required' },
@@ -206,9 +207,9 @@ export function checkPlan(plan) {
         if (until < raw.from) bad('until is before from');
         else if (quarterKey(until) !== quarterKey(raw.from)) bad('an entry cannot cross a calendar quarter (the service refuses it: "Please enter a valid until date"); split it at the quarter boundary');
       }
-      const timed = type !== 'Training';
-      if (type && timed && !(TIME.test(raw.start ?? '') && TIME.test(raw.end ?? ''))) bad('start and end are required as HH:MM');
-      if (type && !timed && (raw.start || raw.end)) bad('training entries are all-day; remove start and end');
+      // Training is all-day unless both times are given; every other type needs them.
+      const optionalTimes = type === 'Training' && raw.start === undefined && raw.end === undefined;
+      if (type && !optionalTimes && !(TIME.test(raw.start ?? '') && TIME.test(raw.end ?? ''))) bad(type === 'Training' ? 'start and end go together, as HH:MM; leave both out for an all-day entry' : 'start and end are required as HH:MM');
       const transport = TRANSPORT.find((t) => t.toLowerCase() === String(raw.transport ?? '').toLowerCase());
       if (type === 'Transit') {
         if (!raw.to) bad('to (the tag of the destination address) is required for travel');

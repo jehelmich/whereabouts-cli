@@ -127,7 +127,7 @@ What each type needs:
 |---|---|---|---|
 | `overnight` | `start` and `end` | repeats every night | `from` is the evening the night starts; `end` may be the next morning |
 | `timeslot` | `start` and `end` | repeats every day | The 60-minute testing slot; the length is yours to get right |
-| `training` | none; it is all-day | repeats every day | |
+| `training` | optional; without them it is all-day | repeats every day | |
 | `competition` | `start` and `end` | one event over all the days | Shown under the tag of its address; it has no title of its own |
 | `travel` | `start` and `end` | one journey over all the days | Needs `to` and `transport` |
 
@@ -147,10 +147,16 @@ or a journey is one event: it starts at `start` on `from` and ends at `end` on `
 { "action": "add", "type": "timeslot", "address": "Home", "from": "2027-01-10", "until": "2027-01-31", "start": "07:00", "end": "08:00" }
 ```
 
-**Training.** No times:
+**Training.** Without times it is all-day:
 
 ```json
 { "action": "add", "type": "training", "address": "Home", "from": "2027-01-10", "until": "2027-01-31" }
+```
+
+With `start` and `end`, both together, it is that session on every day of the range:
+
+```json
+{ "action": "add", "type": "training", "address": "Home", "from": "2027-02-01", "until": "2027-02-05", "start": "09:00", "end": "11:30" }
 ```
 
 **Competition.** A three-day regatta, from 08:00 on the first day to 18:00 on the last,

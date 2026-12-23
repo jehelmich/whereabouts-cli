@@ -219,3 +219,15 @@ test('same-named places are told apart by street and postal code, or the address
   // The form must end on the chosen place, whichever was looked into last.
   assert.equal((await c.addAddress({ tag: 'A', country: 'Germany', city: 'Twin', street: 'River Road', postalCode: '222' })).address, 'River Road, place 3');
 });
+
+test('training is sent without times, or with them when given', async () => {
+  const b = fakeBackend();
+  const c = client(b);
+  const sent = () => { const save = b.state.calls.findLast((x) => x.operationId === OPS.saveEntry); return save.changes[save.params.CalendarEvent.guid]; };
+  await c.add({ type: 'Training', addressTag: 'Club', from: '2027-01-10' });
+  assert.deepEqual([sent().IsTimeSpecified, sent().StartHour], [undefined, undefined]);
+  await c.add({ type: 'Training', addressTag: 'Club', from: '2027-01-11', start: '09:00', end: '11:30' });
+  assert.deepEqual([sent().IsTimeSpecified.value, sent().StartHour.value, sent().EndMinute.value], [true, '09', '30']);
+  await assert.rejects(c.add({ type: 'Training', addressTag: 'Club', from: '2027-01-12', start: '09:00' }), /start and end go together/);
+});
+

@@ -59,13 +59,13 @@ test('the published schema names the same actions and types the checker accepts'
 test('plan check reports every problem and blocks unsupported adds', () => {
   const { problems } = checkPlan([
     { action: 'add', type: 'overnight', address: 'Home', from: '2027-01-09', until: '2027-01-01', start: '23:00', end: '05:00' },
-    { action: 'add', type: 'training', address: 'Club', from: '2027-01-09', start: '09:00', end: '10:00' },
+    { action: 'add', type: 'training', address: 'Club', from: '2027-01-09', start: '09:00' },
     { action: 'add', type: 'travel', address: 'Home', from: '2027-01-09', start: '15:30', end: '22:00', transport: 'car' },
     { action: 'delete', id: 'x', date: '2027-13-01', scope: 'future' },
     { action: 'submit' },
   ]);
   assert.match(problems.join('\n'), /Step 1: until is before from/);
-  assert.match(problems.join('\n'), /Step 2: training entries are all-day/);
+  assert.match(problems.join('\n'), /Step 2: start and end go together/);
   assert.match(problems.join('\n'), /Step 3: to \(the tag of the destination address\) is required for travel/);
   assert.match(problems.join('\n'), /Step 3: transport must be one of plane, train, boat, other/);
   assert.match(problems.join('\n'), /Step 4: date: .*not a real calendar date/);
@@ -152,5 +152,16 @@ test('an event over several days is one entry from its first to its last day', (
   assert.deepEqual([competition.from, competition.until, competition.days, competition.start, competition.end, competition.missingDates], ['2027-02-12', '2027-02-14', 3, '09:00', '17:00', []]);
   assert.deepEqual([overnight.from, overnight.until, overnight.days], ['2027-02-12', '2027-02-12', 1]);
   assert.deepEqual(toDays(q).map((d) => [d.type, d.date, d.until]), [['competition', '2027-02-12', '2027-02-14'], ['overnight', '2027-02-12', '2027-02-12']]);
+});
+
+test('training is all-day unless it is given times', () => {
+  const step = (extra) => checkPlan([{ action: 'add', type: 'training', address: 'Club', from: '2027-02-10', ...extra }]);
+  assert.deepEqual(step({}).problems, []);
+  assert.deepEqual(step({ start: '09:00', end: '11:30' }).problems, []);
+  assert.equal(describeStep(step({ start: '09:00', end: '11:30' }).steps[0]), 'add training at "Club", 2027-02-10, 09:00-11:30');
+  assert.equal(describeStep(step({}).steps[0]), 'add training at "Club", 2027-02-10, all day');
+  const row = (timed) => ({ v: { ...occ('Training', timed ? 'Gym' : 'Club', 2027, 2, 10).v, DisplayStartHour: timed ? '09:00' : '00:00', DisplayEndHour: timed ? '11:30' : '00:00', IsTimeSpecified: timed } });
+  const [allDay, timed] = toEntries({ events: [], flags: [], occurrences: [row(false), row(true)] });
+  assert.deepEqual([allDay.start, allDay.end, timed.start, timed.end], [null, null, '09:00', '11:30']);
 });
 

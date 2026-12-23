@@ -58,7 +58,7 @@ export const REQUIRED_ATTRIBUTES = {
   'Calendar.CalendarEvent': ['EventType', 'StartDate', 'EndDate', 'UntilDate', 'SelectionMode', 'IsTimeSpecified', 'StartHour', 'StartMinute', 'EndHour', 'EndMinute', 'Is24Hour',
     'TimezoneStart', 'TimezoneEnd', 'ExtraInformation', 'TravelType', 'ReservationNumber', 'Calendar.CalendarEvent_TimeZone_Start', 'Calendar.CalendarEvent_TimeZone_End',
     'Calendar.CalendarEvent_AddressSearchHelper_Start', 'Calendar.CalendarEvent_AddressSearchHelper_End'],
-  'Calendar.CalendarDisplayEvent': ['EventUID', 'EventType', 'Description', 'FilterStartInt', 'FilterEndInt', 'StartGeoDate', 'DisplayStartHour', 'DisplayEndHour', 'StartTimezoneName'],
+  'Calendar.CalendarDisplayEvent': ['EventUID', 'EventType', 'Description', 'FilterStartInt', 'FilterEndInt', 'StartGeoDate', 'DisplayStartHour', 'DisplayEndHour', 'IsTimeSpecified', 'StartTimezoneName'],
   'Calendar.CalendarHelper': ['QuarterStartUTCEpoch', 'QuarterEndUTCEpoch', 'CalendarShownDate'],
   'Calendar.Flag': ['IssueType', 'DateInt', 'EventType'],
   'Calendar.DateSelected': ['DateChosen', 'Calendar.DateSelected_CalendarHelper'],
@@ -423,8 +423,10 @@ export class Client {
     this.#assertStructure();
     if (!VERIFIED_ADD.has(spec.type)) throw new Error(`Adding is not verified for type "${spec.type}"`);
     const travel = spec.type === 'Transit';
-    const timed = spec.type !== 'Training';
-    if (timed !== Boolean(spec.start && spec.end)) throw new Error(`${spec.type} entries ${timed ? 'need' : 'do not take'} start and end`);
+    // Training is all-day unless times are given; the website's form leaves them empty by default.
+    if (Boolean(spec.start) !== Boolean(spec.end)) throw new Error('start and end go together');
+    const timed = Boolean(spec.start && spec.end);
+    if (!timed && spec.type !== 'Training') throw new Error(`${spec.type} entries need start and end`);
     const fromMs = dayMs(spec.from);
     const untilMs = dayMs(spec.until ?? spec.from);
     if (untilMs < fromMs) throw new Error('until is before from');

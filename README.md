@@ -203,7 +203,7 @@ whereabouts snapshot --date 2027-01-15
 - `entries[].id` is the service's own id of the entry. It stays the same between
   snapshots, and it is the only way a plan names an entry to delete.
 - `entries` are the entries as the service stores them. `overnight`, `timeslot` (the
-  60-minute testing slot) and `training` (all day) repeat on each day from `from` to
+  60-minute testing slot) and `training` (all day unless given times) repeat on each day from `from` to
   `until`; `missingDates` are days removed from inside such a series. A `competition`
   or `travel` entry is one event: `start` is the time on `from`, `end` the time on
   `until`.
