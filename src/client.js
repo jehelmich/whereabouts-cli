@@ -55,12 +55,13 @@ const DAY_MS = 86400000;
  * (the `metadata` and `microflows` parts of its session data) before any write.
  */
 export const REQUIRED_ATTRIBUTES = {
-  'Calendar.CalendarEvent': ['EventType', 'StartDate', 'EndDate', 'UntilDate', 'SelectionMode', 'IsTimeSpecified', 'StartHour', 'StartMinute', 'EndHour', 'EndMinute',
+  'Calendar.CalendarEvent': ['EventType', 'StartDate', 'EndDate', 'UntilDate', 'SelectionMode', 'IsTimeSpecified', 'StartHour', 'StartMinute', 'EndHour', 'EndMinute', 'Is24Hour',
     'TimezoneStart', 'TimezoneEnd', 'ExtraInformation', 'TravelType', 'ReservationNumber', 'Calendar.CalendarEvent_TimeZone_Start', 'Calendar.CalendarEvent_TimeZone_End',
     'Calendar.CalendarEvent_AddressSearchHelper_Start', 'Calendar.CalendarEvent_AddressSearchHelper_End'],
-  'Calendar.CalendarDisplayEvent': ['EventUID', 'EventType', 'Description', 'FilterStartInt', 'StartGeoDate', 'DisplayStartHour', 'DisplayEndHour', 'StartTimezoneName'],
+  'Calendar.CalendarDisplayEvent': ['EventUID', 'EventType', 'Description', 'FilterStartInt', 'FilterEndInt', 'StartGeoDate', 'DisplayStartHour', 'DisplayEndHour', 'StartTimezoneName'],
   'Calendar.CalendarHelper': ['QuarterStartUTCEpoch', 'QuarterEndUTCEpoch', 'CalendarShownDate'],
   'Calendar.Flag': ['IssueType', 'DateInt', 'EventType'],
+  'Calendar.DateSelected': ['DateChosen', 'Calendar.DateSelected_CalendarHelper'],
   'Address.AddressSearchHelper': ['IsSearchExecuted', 'SelectionType', 'City', 'Country', 'FreeSearchAddress', 'Address.AddressSearchHelper_Country',
     'Address.AddressSearchHelper_Selected_AddressHelper', 'Address.AddressSearchHelper_AddressSnapshot_Selected',
     'Address.AddressSearchHelper_AddressHelper_Edit', 'Address.AddressSearchHelper_Address_Selected'],
@@ -178,8 +179,10 @@ export class Client {
     this.athlete = athleteGuid;
     this.problems = structureProblems(sessionData);
     // Ids of objects created on the client are (entity id << 48) + a counter, as the website does it.
-    const entityId = sessionData?.metadata?.find((e) => e.objectType === 'Address.AddressSearchHelper')?.entityId;
-    this.addressHelperId = entityId == null ? null : (BigInt(entityId) << 48n) + 1000n; // null only if the structure check already failed
+    // The counters are null only if the structure check already failed.
+    const firstId = (type) => { const id = sessionData?.metadata?.find((e) => e.objectType === type)?.entityId; return id == null ? null : (BigInt(id) << 48n) + 1000n; };
+    this.addressHelperId = firstId('Address.AddressSearchHelper');
+    this.dateSelectedId = firstId('Calendar.DateSelected');
   }
 
   /** Writes are refused unless the service still looks the way this client expects. */
@@ -425,12 +428,14 @@ export class Client {
     const fromMs = dayMs(spec.from);
     const untilMs = dayMs(spec.until ?? spec.from);
     if (untilMs < fromMs) throw new Error('until is before from');
-    // Travel and competition on one day are sent as single events with a free start and end time.
-    // Given `until`, they are sent as a range like the other types. Observed 2026-12-23: the service
-    // then stores one entry per day, each stretched over the whole range. That is the service's
-    // doing and may change, so it is documented, not refused. The service also has a "Multi-Day"
-    // mode (SelectionMode SE) whose day selection this client has not observed; it is not used.
-    const single = (travel || spec.type === 'Competition') && untilMs === fromMs;
+    // Travel and competition are one event with a free start and end time, not a daily repeat.
+    // On one day they are sent in the form's default "Single Day" mode. Over several days they are
+    // sent as the website's "Multi Day" mode does it (recorded 2026-12-23): one event that runs from
+    // the start time on the first day to the end time on the last. Sent as a "From - To" range, as
+    // the repeating types are, the service made one entry per day and stretched each over the range.
+    const event = travel || spec.type === 'Competition';
+    const single = event && untilMs === fromMs;
+    const multiDay = event && !single;
     if (travel && !(spec.toAddressTag && TRANSPORT.includes(spec.transport))) throw new Error(`A travel entry needs a destination address and a transport: ${TRANSPORT.join(', ')}`);
 
     const origin = await this.#place(spec.addressTag);
@@ -452,11 +457,22 @@ export class Client {
       'Calendar.CalendarEvent_AddressSearchHelper_Start': origin.obj.guid, 'Calendar.CalendarEvent_AddressSearchHelper_End': destination.obj.guid,
       StartDate: fromMs, EndDate: fromMs,
     };
+    const chosenDays = []; // "Multi Day" only: one object per day, as the website's day picker makes them
+    if (event) {
+      if (travel) set.TravelType = spec.transport;
+      if (travel && spec.booking) set.ReservationNumber = spec.booking;
+    }
     if (single) {
       // As the website's form sends it: the default "single day" mode, no range, no IsTimeSpecified.
       set.UntilDate = fromMs;
-      if (travel) set.TravelType = spec.transport;
-      if (travel && spec.booking) set.ReservationNumber = spec.booking;
+    } else if (multiDay) {
+      Object.assign(set, { UntilDate: untilMs, SelectionMode: 'SE', Is24Hour: true });
+      for (let ms = fromMs; ms <= untilMs; ms += DAY_MS) {
+        chosenDays.push({
+          obj: { guid: String(this.dateSelectedId++), objectType: 'Calendar.DateSelected', attributes: { DateChosen: { value: null, readonly: false }, 'Calendar.DateSelected_CalendarHelper': { value: null, readonly: false } } },
+          changes: { DateChosen: { value: ms }, 'Calendar.DateSelected_CalendarHelper': { value: helper.guid } },
+        });
+      }
     } else {
       set.UntilDate = untilMs + DAY_MS - 1000; // last second of the final day, as the website sends it for ranges
       set.SelectionMode = 'FT'; // "From - To"
@@ -473,16 +489,17 @@ export class Client {
 
     const pickers = travel ? [origin, destination] : [origin];
     const changes = { [draft.guid]: draftChanges, [helper.guid]: draftJson.changes?.[helper.guid] ?? {} };
-    for (const p of pickers) changes[p.obj.guid] = p.changes;
+    for (const p of [...pickers, ...chosenDays]) changes[p.obj.guid] = p.changes;
     const saved = await this.call(OPS.saveEntry,
       { CalendarHelper: { guid: helper.guid }, CalendarEvent: { guid: draft.guid }, Athlete: { guid: this.athlete } },
-      { changes, objects: [draft, helper, ...pickers.map((p) => p.obj)] });
+      { changes, objects: [draft, helper, ...pickers.map((p) => p.obj), ...chosenDays.map((d) => d.obj)] });
     const result = ofType(saved, 'EventEngine.EventValidationResult').map((o) => flat(saved, o))[0];
     if (!result || result.IsValid !== true) throw new BackendError('The backend did not confirm the entry as valid; treat it as NOT saved and re-read');
-    const expected = Math.round((untilMs - fromMs) / DAY_MS) + 1;
+    const days = Math.round((untilMs - fromMs) / DAY_MS) + 1;
+    const expected = multiDay ? 1 : days; // a multi-day event is one occurrence that spans its days
     const occurrences = Number(result.OccurrenceCount);
-    if (occurrences !== expected) throw new BackendError(`Saved, but the backend created ${occurrences} day(s) where ${expected} were intended; re-read and correct`);
-    return { occurrences };
+    if (occurrences !== expected) throw new BackendError(`Saved, but the backend created ${occurrences} occurrence(s) where ${expected} were intended; re-read and correct`);
+    return { occurrences: days };
   }
 
   /**

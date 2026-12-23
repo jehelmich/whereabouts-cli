@@ -23,9 +23,11 @@ export function sessionData({ dropOperation, dropAttribute } = {}) {
 export function fakeBackend(quirks = {}) {
   let seq = 100;
   const state = { calls: [], occurrences: [], addresses: [{ guid: '900', Tag: 'Home', tz: 'Europe/Berlin' }, { guid: '901', Tag: 'Club', tz: 'Europe/Berlin' }] };
-  const addOccurrence = (type, name, ms, start = '00:00', end = '00:00') => state.occurrences.push({
+  const dateInt = (ms) => new Date(ms).toISOString().slice(0, 10).replaceAll('-', '');
+  // `lastMs` is for an event that ends on a later day than it starts; an overnight ends the next morning.
+  const addOccurrence = (type, name, ms, start = '00:00', end = '00:00', lastMs = type === 'Overnight' ? ms + DAY : ms) => state.occurrences.push({
     guid: String(seq++), EventUID: `uid-${type}-${name}`, EventType: type, Description: name, StartGeoDate: ms,
-    FilterStartInt: new Date(ms).toISOString().slice(0, 10).replaceAll('-', ''), DisplayStartHour: start, DisplayEndHour: end, StartTimezoneName: 'Europe/Berlin',
+    FilterStartInt: dateInt(ms), FilterEndInt: dateInt(lastMs), DisplayStartHour: start, DisplayEndHour: end, StartTimezoneName: 'Europe/Berlin',
   });
   const calendar = ([start, end], shownStart = start, shownEnd = end) => {
     const helper = { objectType: 'Calendar.CalendarHelper', guid: '50', attributes: { QuarterStartUTCEpoch: { value: String(start) }, QuarterEndUTCEpoch: { value: String(end) } } };
@@ -60,6 +62,15 @@ export function fakeBackend(quirks = {}) {
         const helperGuid = v(g, 'Calendar.CalendarEvent_AddressSearchHelper_Start');
         const address = state.addresses.find((a) => a.guid === v(helperGuid, 'Address.AddressSearchHelper_Address_Selected'));
         const time = (which) => `${v(g, `${which}Hour`) ?? '00'}:${v(g, `${which}Minute`) ?? '00'}`;
+        if (v(g, 'SelectionMode') === 'SE') {
+          // "Multi Day": the chosen days arrive as objects of their own; the result is one occurrence over all of them.
+          const chosen = body.objects.filter((o) => o.objectType === 'Calendar.DateSelected').map((o) => body.changes[o.guid]?.DateChosen?.value).sort();
+          const wanted = [];
+          for (let ms = v(g, 'StartDate'); ms <= v(g, 'UntilDate'); ms += DAY) wanted.push(ms);
+          if (JSON.stringify(chosen) !== JSON.stringify(wanted)) return { status: 200, json: { datavalidation: [{ errorFields: [{ name: 'ValidationFeedback', message: 'Please make sure to select day(s) in the calendar to continue.' }] }] } };
+          addOccurrence(draft.type, address.Tag, wanted[0], time('Start'), time('End'), wanted.at(-1));
+          return { status: 200, json: { objects: [{ objectType: 'EventEngine.EventValidationResult', guid: '800', attributes: {} }], changes: { 800: { IsValid: { value: true }, OccurrenceCount: { value: '1' } } } } };
+        }
         let n = 0;
         for (let ms = v(g, 'StartDate'); ms <= v(g, 'UntilDate'); ms += DAY) { addOccurrence(draft.type, address.Tag, ms, time('Start'), time('End')); n += 1; }
         return { status: 200, json: { objects: [{ objectType: 'EventEngine.EventValidationResult', guid: '800', attributes: {} }], changes: { 800: { IsValid: { value: true }, OccurrenceCount: { value: String(n) } } } } };

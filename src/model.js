@@ -13,11 +13,25 @@ const DAY_MS = 86400000;
 /** Calendar quarter of a date, e.g. "2027-Q1". Entries cannot cross a quarter. */
 export const quarterKey = (iso) => `${iso.slice(0, 4)}-Q${Math.ceil(Number(iso.slice(5, 7)) / 3)}`;
 
+/** Types that are one event from a start to an end, possibly days apart, not a daily repeat. */
+const EVENT_TYPES = new Set(['Competition', 'Transit']);
+
+/** Each day from `from` to `until`, as YYYY-MM-DD. */
+function eachDay(from, until) {
+  const out = [];
+  for (let ms = dayMs(from); ms <= dayMs(until); ms += DAY_MS) out.push(new Date(ms).toISOString().slice(0, 10));
+  return out;
+}
+
 function toDay(v, masters) {
   const master = masters.get(v.EventUID);
   const timed = v.EventType !== 'Training';
+  const first = isoDate(String(v.FilterStartInt));
   return {
-    date: isoDate(String(v.FilterStartInt)),
+    date: first,
+    // The day the row ends on. Only an event can end on a later day than it is listed on; an
+    // overnight also ends the next morning, but belongs to the evening it starts.
+    until: EVENT_TYPES.has(v.EventType) && v.FilterEndInt ? isoDate(String(v.FilterEndInt)) : first,
     type: PUBLIC_NAME[v.EventType] ?? v.EventType,
     name: v.Description,
     start: timed ? v.DisplayStartHour : null,
@@ -53,14 +67,14 @@ export function toEntries(quarter) {
   return [...groups.values()].map((days) => {
     days.sort(byDateTypeName);
     const first = days[0];
-    const until = days.at(-1).date;
-    const present = new Set(days.map((d) => d.date));
+    const until = days.map((d) => d.until).sort().at(-1);
+    const present = new Set(days.flatMap((d) => eachDay(d.date, d.until)));
     const missingDates = [];
     for (let ms = dayMs(first.date); ms <= dayMs(until); ms += DAY_MS) {
       const iso = new Date(ms).toISOString().slice(0, 10);
       if (!present.has(iso)) missingDates.push(iso);
     }
-    return { id: days[0].entry, type: first.type, name: first.name, from: first.date, until, days: days.length, start: first.start, end: first.end, timezone: first.timezone, missingDates };
+    return { id: days[0].entry, type: first.type, name: first.name, from: first.date, until, days: present.size, start: first.start, end: first.end, timezone: first.timezone, missingDates };
   }).sort((a, b) => a.from.localeCompare(b.from) || a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
 }
 
@@ -88,7 +102,7 @@ export const PLAN_SCHEMA = {
     oneOf: [
       {
         type: 'object',
-        description: 'Create one entry covering every day from `from` to `until` inclusive.',
+        description: 'Create one entry from `from` to `until` inclusive. overnight, timeslot and training repeat on every day of the range. competition and travel are one event: it starts at `start` on `from` and ends at `end` on `until`.',
         required: ['action', 'type', 'address', 'from'],
         additionalProperties: false,
         properties: {
@@ -99,9 +113,9 @@ export const PLAN_SCHEMA = {
           transport: { enum: ['plane', 'train', 'boat', 'other'], description: 'Travel only, required' },
           booking: { type: 'string', description: 'Travel only, optional: booking reference or flight number' },
           from: { type: 'string', format: 'date', description: 'YYYY-MM-DD. For overnight: the evening the night starts' },
-          until: { type: 'string', format: 'date', description: 'Last day, inclusive. Defaults to `from`' },
+          until: { type: 'string', format: 'date', description: 'Last day, inclusive. Defaults to `from`. For competition and travel: the day the event ends' },
           start: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'Local time at the address' },
-          end: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'Local time at the address. For overnight it may be on the next morning; for travel it must be later on the same day' },
+          end: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'Local time at the address. For overnight it may be on the next morning. For competition and travel with `until`, it is the time on the last day' },
           phone: { type: 'string', description: 'Optional phone number for this entry' },
         },
       },
@@ -262,7 +276,7 @@ export function preflight(steps, addressTags, days, closed = new Map()) {
     // type and name are optional in a delete; when given they must describe the entry the id points to.
     if (s.type && PUBLIC_NAME[s.type] !== entry[0].type) return `the id points to ${article(entry[0].type)} entry, not ${article(PUBLIC_NAME[s.type])}`;
     if (s.name !== undefined && s.name !== entry[0].name) return `the id points to an entry named "${entry[0].name}", not "${s.name}"`;
-    if (s.date && !entry.some((d) => d.date === s.date)) return `the entry has no day on ${s.date}; it runs ${entry.map((d) => d.date).sort()[0]} to ${entry.map((d) => d.date).sort().at(-1)}`;
+    if (s.date && !entry.some((d) => d.date === s.date)) return `the entry has no day on ${s.date}; it runs ${entry.map((d) => d.date).sort()[0]} to ${entry.map((d) => d.until).sort().at(-1)}${entry.some((d) => d.until !== d.date) ? ' as one event, listed on its first day' : ''}`;
     state = state.filter((d) => !(d.entry === s.id && (s.scope === 'all' || d.date === s.date || (s.scope === 'following' && d.date > s.date))));
     return null;
   });

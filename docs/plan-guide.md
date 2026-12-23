@@ -65,7 +65,7 @@ Steps run in the order written, and the check in step 3 follows the same order.
 ## A complete example
 
 A new address, the entry that used the old one removed, three entries at the new
-address, a journey, and one competition day:
+address, a journey, and a two-day competition:
 
 ```json
 [
@@ -79,7 +79,7 @@ address, a journey, and one competition day:
   { "action": "add", "type": "training", "address": "Home", "from": "2027-01-10", "until": "2027-01-31" },
 
   { "action": "add", "type": "travel", "address": "Home", "to": "Regatta course", "transport": "train", "from": "2027-01-22", "start": "09:00", "end": "13:30" },
-  { "action": "add", "type": "competition", "address": "Regatta course", "from": "2027-01-23", "start": "08:00", "end": "18:00" }
+  { "action": "add", "type": "competition", "address": "Regatta course", "from": "2027-01-23", "until": "2027-01-24", "start": "08:00", "end": "18:00" }
 ]
 ```
 
@@ -113,19 +113,22 @@ whereabouts apply '{"action":"add","type":"training","address":"Home","from":"20
 | `address` | yes | Tag of an address. For travel: where the journey starts |
 | `from` | yes | First day |
 | `until` | no | Last day, included. Left out, the entry covers `from` only |
-| `start`, `end` | see below | Times, on every day of the range |
+| `start`, `end` | see below | Times. See the table for what they mean with `until` |
 | `phone` | no | A phone number for this entry |
 | `to`, `transport`, `booking` | travel only | See travel |
 
 What each type needs:
 
-| Type | Times | Several days in one step | Notes |
+| Type | Times | With `until` | Notes |
 |---|---|---|---|
-| `overnight` | `start` and `end` | yes | `from` is the evening the night starts; `end` may be the next morning |
-| `timeslot` | `start` and `end` | yes | The 60-minute testing slot; the length is yours to get right |
-| `training` | none; it is all-day | yes | |
-| `competition` | `start` and `end` | one step per day, see below | Shown under the tag of its address; it has no title of its own |
-| `travel` | `start` and `end` | one step per day, see below | Needs `to` and `transport` |
+| `overnight` | `start` and `end` | repeats every night | `from` is the evening the night starts; `end` may be the next morning |
+| `timeslot` | `start` and `end` | repeats every day | The 60-minute testing slot; the length is yours to get right |
+| `training` | none; it is all-day | repeats every day | |
+| `competition` | `start` and `end` | one event over all the days | Shown under the tag of its address; it has no title of its own |
+| `travel` | `start` and `end` | one journey over all the days | Needs `to` and `transport` |
+
+The first three repeat: the same times on every day from `from` to `until`. A competition
+or a journey is one event: it starts at `start` on `from` and ends at `end` on `until`.
 
 **Overnight.** The night of 10 January, from 23:00 until 05:00 on the 11th, is `from`
 10 January:
@@ -146,16 +149,15 @@ What each type needs:
 { "action": "add", "type": "training", "address": "Home", "from": "2027-01-10", "until": "2027-01-31" }
 ```
 
-**Competition.** Write one step per day, without `until`. A three-day regatta is three
-steps:
+**Competition.** A three-day regatta, from 08:00 on the first day to 18:00 on the last,
+is one step and becomes one entry:
 
 ```json
-[
-  { "action": "add", "type": "competition", "address": "Regatta course", "from": "2027-04-23", "start": "08:00", "end": "18:00" },
-  { "action": "add", "type": "competition", "address": "Regatta course", "from": "2027-04-24", "start": "08:00", "end": "18:00" },
-  { "action": "add", "type": "competition", "address": "Regatta course", "from": "2027-04-25", "start": "08:00", "end": "18:00" }
-]
+{ "action": "add", "type": "competition", "address": "Regatta course", "from": "2027-04-23", "until": "2027-04-25", "start": "08:00", "end": "18:00" }
 ```
+
+Without `until` it is a single day. If you would rather show each day's own hours, write
+one single-day step per day.
 
 **Travel.** From `address` to `to`, on one day. `transport` is `plane`, `train`, `boat`
 or `other`. `booking` is optional: a booking reference or flight number.
@@ -164,16 +166,18 @@ or `other`. `booking` is optional: a booking reference or flight number.
 { "action": "add", "type": "travel", "address": "Home", "to": "Regatta course", "transport": "plane", "booking": "ABC123", "from": "2027-01-09", "start": "15:30", "end": "22:00" }
 ```
 
-**Competition and travel over several days.** The tool does not stop you, but this is
-what the service did when it was tried on 23 December 2026. It may change.
+A journey that arrives after midnight ends on the next day, so give `until`:
 
-- With `until`, the service stored one entry for each day, and each of them ran from its
-  own start to the end time on the last day of the range, so they overlapped. That is
-  why the examples above use one step per day.
-- A journey that ends at or before its start time, such as 22:00 to 01:30, was refused:
-  "Event duration is not long enough. Minimum duration is 30 minutes."
-- The website has a "Multi-Day" choice for one event over several days. This tool cannot
-  send that yet. Enter such an event on the website.
+```json
+{ "action": "add", "type": "travel", "address": "Home", "to": "Regatta course", "transport": "train", "from": "2027-01-18", "until": "2027-01-19", "start": "22:00", "end": "01:30" }
+```
+
+Without `until`, both times are on the same day, and the service refuses an end at or
+before the start ("Event duration is not long enough").
+
+A competition or journey over several days is the website's "Multi Day" choice. In a
+snapshot it is one entry with `from` and `until`; `start` is the time on `from` and
+`end` the time on `until`. It can only be deleted whole, with `scope` `all`.
 
 ## `delete`: remove an entry
 

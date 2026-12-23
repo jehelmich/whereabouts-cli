@@ -236,17 +236,17 @@ whereabouts apply '{"action":"add","type":"training","address":"Club","from":"20
 
 **add**: `type` is `training`, `overnight`, `timeslot`, `competition` or `travel`.
 `until` is inclusive and defaults to `from`. `training` is all-day; the others need
-`start` and `end`, which apply to every day of the range. An entry cannot cross a
+`start` and `end`. An entry cannot cross a
 calendar quarter; split it.
 
 A `competition` has no title of its own: it is shown under the tag of its address. A
 `travel` entry goes from `address` to `to`, with a `transport` of `plane`, `train`,
 `boat` or `other`, and an optional `booking` reference.
 
-Write competition and travel as one step per day, without `until`. The tool does not
-refuse a range, but when it was tried the service stored one entry per day and stretched
-each over the whole range, and it refused a journey running past midnight. The
-[plan guide](docs/plan-guide.md) has the details.
+`overnight`, `timeslot` and `training` repeat on every day of the range. A competition
+or a journey is one event: with `until` it starts at `start` on `from` and ends at `end`
+on `until`, as the website's "Multi Day" choice does, and it is stored and shown as one
+entry. A journey that arrives after midnight is therefore `until` the next day.
 
 ```json
 { "action": "add", "type": "travel", "address": "Hotel", "to": "Home", "transport": "plane", "booking": "ABC123", "from": "2027-01-09", "start": "15:30", "end": "22:00" }

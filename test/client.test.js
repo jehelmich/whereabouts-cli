@@ -178,16 +178,31 @@ test('an address is renamed and its details changed in place, then deleted', asy
   assert.deepEqual([...(await c.addresses()).keys()], ['Club']);
 });
 
-test('a competition on one day is sent as a single event; with until it is sent as a range, as written', async () => {
+test('competition and travel are one event: single day, or the website\'s Multi Day form over several', async () => {
   const b = fakeBackend();
   const c = client(b);
-  const sent = () => { const save = b.state.calls.findLast((x) => x.operationId === OPS.saveEntry); return save.changes[save.params.CalendarEvent.guid]; };
+  const save = () => b.state.calls.findLast((x) => x.operationId === OPS.saveEntry);
+  const sent = () => save().changes[save().params.CalendarEvent.guid];
   await c.add({ type: 'Competition', addressTag: 'Club', from: '2027-01-09', start: '08:00', end: '18:00' });
   assert.deepEqual([sent().UntilDate.value, sent().SelectionMode, sent().IsTimeSpecified], [Date.UTC(2027, 0, 9), undefined, undefined]);
-  // What the service makes of a range is its own business; the client does not refuse it.
-  await c.add({ type: 'Competition', addressTag: 'Club', from: '2027-01-12', until: '2027-01-13', start: '08:00', end: '18:00' });
+
+  // Over several days: mode SE, the last day at midnight, and one DateSelected object per day tied to the calendar helper.
+  const result = await c.add({ type: 'Competition', addressTag: 'Club', from: '2027-01-12', until: '2027-01-14', start: '09:00', end: '17:00' });
+  assert.deepEqual(result, { occurrences: 3 }); // three days, stored as one occurrence
+  assert.deepEqual([sent().SelectionMode.value, sent().StartDate.value, sent().UntilDate.value, sent().Is24Hour.value], ['SE', Date.UTC(2027, 0, 12), Date.UTC(2027, 0, 14), true]);
+  const chosen = save().objects.filter((o) => o.objectType === 'Calendar.DateSelected');
+  assert.deepEqual(chosen.map((o) => save().changes[o.guid].DateChosen.value), [12, 13, 14].map((d) => Date.UTC(2027, 0, d)));
+  assert.ok(chosen.every((o) => save().changes[o.guid]['Calendar.DateSelected_CalendarHelper'].value === save().params.CalendarHelper.guid));
+  assert.equal(new Set(chosen.map((o) => o.guid)).size, 3);
+  const stored = b.state.occurrences.filter((o) => o.FilterStartInt === '20270112');
+  assert.deepEqual(stored.map((o) => [o.FilterEndInt, o.DisplayStartHour, o.DisplayEndHour]), [['20270114', '09:00', '17:00']]);
+
+  // A journey past midnight is a two-day travel event.
+  await c.add({ type: 'Transit', addressTag: 'Home', toAddressTag: 'Club', transport: 'Train', from: '2027-01-18', until: '2027-01-19', start: '22:00', end: '01:30' });
+  assert.deepEqual([sent().SelectionMode.value, sent().TravelType.value], ['SE', 'Train']);
+  // The repeating types keep the "From - To" form.
+  await c.add({ type: 'Training', addressTag: 'Club', from: '2027-01-20', until: '2027-01-21' });
   assert.equal(sent().SelectionMode.value, 'FT');
-  assert.ok(sent().UntilDate.value > Date.UTC(2027, 0, 13));
 });
 
 test('same-named places are told apart by street and postal code, or the address is refused', async () => {

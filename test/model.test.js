@@ -143,3 +143,14 @@ test('an entry is deleted by its id; date, type and name only narrow or cross-ch
   assert.deepEqual(run([del('Overnight-Home', 'following', { date: '2027-02-01' }), del('Overnight-Home', 'this', { date: '2027-01-31' })]), [null, null]);
   assert.deepEqual(run([del('Overnight-Home', 'this', { date: '2027-02-01' }), del('Overnight-Home', 'this', { date: '2027-02-03' })]), [null, null]);
 });
+
+test('an event over several days is one entry from its first to its last day', () => {
+  const event = { v: { EventUID: 'Competition-Club', EventType: 'Competition', Description: 'Club', FilterStartInt: '20270212', FilterEndInt: '20270214', StartGeoDate: Date.UTC(2027, 1, 12, 8), DisplayStartHour: '09:00', DisplayEndHour: '17:00' } };
+  const night = { v: { ...occ('Overnight', 'Home', 2027, 2, 12, '23:00', '05:00').v, FilterEndInt: '20270213' } }; // ends the next morning, still one night
+  const q = { events: [], flags: [], occurrences: [event, night] };
+  const [competition, overnight] = toEntries(q);
+  assert.deepEqual([competition.from, competition.until, competition.days, competition.start, competition.end, competition.missingDates], ['2027-02-12', '2027-02-14', 3, '09:00', '17:00', []]);
+  assert.deepEqual([overnight.from, overnight.until, overnight.days], ['2027-02-12', '2027-02-12', 1]);
+  assert.deepEqual(toDays(q).map((d) => [d.type, d.date, d.until]), [['competition', '2027-02-12', '2027-02-14'], ['overnight', '2027-02-12', '2027-02-12']]);
+});
+
