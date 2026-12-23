@@ -188,6 +188,8 @@ by the owner only); `--days` adds one row per entry per day, each with the `entr
   its address (for travel: `"Start / End"`).
 - `entries` are the entries as the service stores them: a single day or a series over a
   range. `missingDates` are days removed from inside a series.
+- A `competition` or `travel` entry over several days is one event, not a series:
+  `start` is the time on `from`, `end` the time on `until`.
 - `entries[].id` is the service's own id of the entry. It stays the same between
   snapshots, and it is the only way a plan names an entry to delete.
 - `type` is `training` (all day), `overnight`, `timeslot` (the 60-minute testing slot),
