@@ -15,7 +15,9 @@ written.
    ```
 
    Note the `tag` of each address and the `id` of each entry you want to remove. A plan
-   names an address by its tag, capital letters included, and an entry by its id.
+   names an address by its tag, capital letters included, and an entry by its id. A
+   snapshot shows more than a plan can set; see
+   [Reading a snapshot, writing a plan](#reading-a-snapshot-writing-a-plan).
 
 2. Write the plan and save it, for example as `plan.json`.
 
@@ -105,13 +107,70 @@ whereabouts apply '{"action":"add","type":"training","address":"Home","from":"20
 - A misspelt or unknown field is rejected; nothing is guessed.
 - Nothing has a default time. Where `start` and `end` are needed, you give them.
 - Times are local to the address of the entry. A slot from 07:00 to 08:00 at an address
-  in London is 07:00 London time, wherever you are when you write the plan.
+  in London is 07:00 London time, wherever you are when you write the plan. For travel,
+  `start` is local to where the journey starts and `end` is local to where it ends.
+- You never give a time zone. The service takes it from the address.
 - The tool sends times as you give them. The anti-doping rules ask for one 60-minute
   slot a day between 05:00 and 23:00; keeping to that is up to you.
 - An entry cannot cross from one calendar quarter into the next (quarters start on
   1 January, 1 April, 1 July, 1 October); the service refuses it. Write one step for
   each quarter.
 - Entry ids are long. Copy them from the snapshot; never type or shorten one.
+
+## Reading a snapshot, writing a plan
+
+A snapshot shows more than a plan can set, and under some different names. A snapshot
+entry is what the service stored; a plan step is what you ask for. This is how they
+line up for an `add`:
+
+| In a snapshot entry | In an `add` step | Note |
+|---|---|---|
+| `type` | `type` | Same words |
+| `name` | `address` | The tag of the address. For travel, `name` is `"Start / End"`: two tags, `address` and `to` |
+| `from`, `until` | `from`, `until` | Same meaning. See the reading rules below |
+| `start`, `end` | `start`, `end` | Local times. `null` in a snapshot means all-day: leave both out |
+| `phone` | `phone` | |
+| `booking` | `booking` | Travel only |
+| not returned | `transport` | The service does not give it back. For a travel step you have to know it |
+| `id` | not in `add` | The service makes it. A `delete` uses it |
+| `address`, `latitude`, `longitude`, `toAddress`, `toLatitude`, `toLongitude` | not settable | Come from the address in the address book |
+| `timezone`, `toTimezone` | not settable | Come from the address |
+| `durationMinutes`, `days`, `missingDates`, `teamEvent`, `locked` | not settable | Worked out or set by the service |
+
+And for an address:
+
+| In a snapshot address | In `add_address` / `edit_address` | Note |
+|---|---|---|
+| `tag` | `tag` | |
+| `street`, `postalCode` | `street`, `postalCode` | Only when adding; where an address is cannot be edited |
+| `city` | `city` | Only when adding |
+| `houseNumber`, `door`, `building`, `floor`, `notes` | the same | Can be edited |
+| not returned as a field | `country` | It is the last part of `address`. Needed when adding |
+| `address`, `region`, `latitude`, `longitude`, `confirmation`, `favorite`, `created`, `changed` | not settable | Worked out or set by the service |
+
+Reading rules that are easy to get wrong:
+
+- **Times are local to the place, not to you.** `timezone` says which. A snapshot never
+  converts them, and a plan must not either.
+- **An overnight belongs to the evening it starts.** `from` 10 January with 23:00 to
+  05:00 is the night of the 10th, ending on the morning of the 11th. `until` is the
+  evening the last night starts.
+- **`until` is included.** `from` 10 January, `until` 12 January is three days.
+- **A range means two different things.** For `overnight`, `timeslot` and `training`
+  the same times repeat on every day. For `competition` and `travel` it is one event
+  from `start` on `from` to `end` on `until`.
+- **A series with holes** shows its removed days in `missingDates`. Re-creating it
+  takes one `add` for the range and one `delete` with scope `this` for each hole, in a
+  later plan, because the new entry has no id until it is saved.
+- **The address must exist under that tag.** An entry keeps its own copy of the address
+  text. If the address was renamed or deleted since, `name` no longer matches a tag,
+  and the address has to be added again first.
+
+The first entry of a snapshot, written back as a step:
+
+```json
+{ "action": "add", "type": "overnight", "address": "Home", "from": "2027-01-09", "until": "2027-01-31", "start": "23:00", "end": "05:00", "phone": "+00 000 000" }
+```
 
 ## `add`: a new entry
 

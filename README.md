@@ -226,6 +226,8 @@ whereabouts snapshot --date 2027-01-15
 - **The means of transport of a travel entry is not returned by the service**, so a
   snapshot cannot show it.
 - An `overnight` on a date is the night that **starts** that evening.
+- Which snapshot fields a plan can set, and under which names, is in the plan guide:
+  [Reading a snapshot, writing a plan](docs/plan-guide.md#reading-a-snapshot-writing-a-plan).
 - `start` and `end` are local times at the address.
 - `issues` are days the service flags: `MISS` missing, `OVLP` overlap, `INCP` incomplete,
   `DUPL` duplicate. `date` is `null` for a flag on the quarter as a whole. A complete day
