@@ -7,7 +7,7 @@ import { checkPlan, PLAN_SCHEMA } from '../src/model.js';
 const guide = fs.readFileSync(new URL('../docs/plan-guide.md', import.meta.url), 'utf8');
 
 test('every JSON example in the plan guide passes the plan check', () => {
-  const blocks = [...guide.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
+  const blocks = [...guide.matchAll(/```json\r?\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
   assert.ok(blocks.length >= 12);
   for (const block of blocks) assert.deepEqual(checkPlan([block].flat()).problems, [], JSON.stringify(block));
 });
