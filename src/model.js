@@ -80,7 +80,6 @@ const DETAIL_SCHEMA = Object.fromEntries(DETAIL_KEYS.map((k) => [k, { type: 'str
 const ALLOWED_KEYS = { add: ['action', 'type', 'address', 'to', 'transport', 'booking', 'from', 'until', 'start', 'end', 'phone'], delete: ['action', 'type', 'name', 'date', 'scope'], add_address: ['action', 'tag', 'country', 'city', 'street', 'postalCode', 'cityId', 'streetAsTyped', ...DETAIL_KEYS],
   edit_address: ['action', 'tag', 'newTag', ...DETAIL_KEYS], delete_address: ['action', 'tag'] };
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-const minutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
 
 /** JSON Schema of a plan, for consumers that want to validate before calling. */
 export const PLAN_SCHEMA = {
@@ -199,19 +198,11 @@ export function checkPlan(plan) {
       }
       const timed = type !== 'Training';
       if (type && timed && !(TIME.test(raw.start ?? '') && TIME.test(raw.end ?? ''))) bad('start and end are required as HH:MM');
-      else if (type && timed) {
-        const length = minutes(raw.end) - minutes(raw.start); // negative: the end is on the next day
-        if (length === 0) bad('start and end are the same time');
-        // The testing slot of the anti-doping rules: one hour, between 05:00 and 23:00.
-        else if (type === 'Timeslot' && (length !== 60 || minutes(raw.start) < 5 * 60 || minutes(raw.end) > 23 * 60)) bad('a timeslot is the 60-minute testing slot: end must be exactly 60 minutes after start, between 05:00 and 23:00');
-        else if (type === 'Competition' && length < 0) bad('end is before start; a competition entry covers a single day');
-      }
       if (type && !timed && (raw.start || raw.end)) bad('training entries are all-day; remove start and end');
       const transport = TRANSPORT.find((t) => t.toLowerCase() === String(raw.transport ?? '').toLowerCase());
       if ((type === 'Transit' || type === 'Competition') && raw.until && raw.until !== raw.from) bad(`a ${raw.type} entry covers a single day; remove until and add one step per day`);
       if (type === 'Transit') {
         if (!raw.to) bad('to (the tag of the destination address) is required for travel');
-        else if (raw.to === raw.address) bad('a travel entry starts and ends at the same address');
         if (!transport) bad(`transport must be one of ${TRANSPORT.map((t) => t.toLowerCase()).join(', ')}`);
       } else if (raw.to || raw.transport || raw.booking) bad('to, transport and booking apply to travel only');
       steps.push({ action: 'add', type, addressTag: raw.address, toAddressTag: raw.to, transport, booking: raw.booking, from: raw.from, until, start: raw.start, end: raw.end, phone: raw.phone });
@@ -239,38 +230,16 @@ function eachDay(from, until) {
   return out;
 }
 
-/** Entry types of which a day can hold only one. */
-const ONE_PER_DAY = new Set(['overnight', 'timeslot']);
-/** Entry types that say where the athlete is at a given hour. Training is all-day and travel has two addresses, so neither does. */
-const PLACED = new Set(['overnight', 'timeslot', 'competition']);
-
-/** When a row with times runs, in minutes since 1970; an end at or before the start is on the next day. */
-function span(row) {
-  if (!PLACED.has(row.type) || !TIME.test(row.start ?? '') || !TIME.test(row.end ?? '')) return null;
-  const day = (dayMs(row.date) / DAY_MS) * 1440;
-  const from = day + minutes(row.start);
-  const to = day + minutes(row.end);
-  return [from, to > from ? to : to + 1440];
-}
-
-/**
- * A time slot says "I am here for this hour". It may fall inside an overnight or a competition
- * only if that entry is at the same address; nobody is in two places at once.
- *
- * Times are local to each entry's address. Two entries are compared as written unless both time
- * zones are known and differ: then the same clock time is not the same moment, and nothing is claimed.
- */
-function contradicts(a, b) {
-  if ((a.type === 'timeslot') === (b.type === 'timeslot') || a.name === b.name) return false;
-  if (a.timezone && b.timezone && a.timezone !== b.timezone) return false;
-  const [x, y] = [span(a), span(b)];
-  return Boolean(x && y && x[0] < y[1] && y[0] < x[1]);
-}
-
 /**
  * Check a normalised plan against the account. Reads only.
  * The plan is played through in order on a copy of the account: each step sees what the steps
- * before it added, renamed or deleted. So a replacement is written as the delete followed by the add.
+ * before it added, renamed or deleted, so that a delete is matched against what will be there
+ * when it runs.
+ *
+ * Only what would fail outright is refused here: an address that does not exist, a delete that
+ * does not match exactly one entry, a quarter the service will not open. Whether the result is
+ * compliant (two overnights on a day, a slot of the wrong length) is the service's to judge; it
+ * stores such entries and lists them as issues, and a plan may pass through such a state.
  * @param {object[]} steps from checkPlan
  * @param {Set<string>} addressTags
  * @param {ReturnType<typeof toPlanDays>} days all days of the quarters from quartersNeeded
@@ -301,18 +270,7 @@ export function preflight(steps, addressTags, days, closed = new Map()) {
     if (s.action === 'add') {
       const unknown = [s.addressTag, s.toAddressTag].find((t) => t && !tags.has(t));
       if (unknown) return `no address tagged "${unknown}"; known tags: ${[...tags].join(', ')}`;
-      const dates = eachDay(s.from, s.until);
-      // Running a plan twice, or adding without deleting what was there, would leave two entries on a day.
-      const clash = state.find((d) => d.type === type && dates.includes(d.date) && (ONE_PER_DAY.has(type) || (type !== 'travel' && d.name === s.addressTag)));
-      if (clash) return `${clash.date} already has ${ONE_PER_DAY.has(type) ? (type === 'overnight' ? 'an overnight' : 'a timeslot') : `this ${type}`} entry ("${clash.name}"); delete it in an earlier step, or leave that day out`;
-      // An address has one time zone, so an existing entry at the same address tells us the new one's.
-      const timezone = state.find((d) => d.name === s.addressTag && d.timezone)?.timezone ?? null;
-      const rows = dates.map((date) => ({ date, type, name: s.addressTag, start: s.start, end: s.end, timezone, entry: `step ${i + 1}` }));
-      for (const row of rows) {
-        const other = state.find((d) => contradicts(row, d));
-        if (other) return `the ${type} on ${row.date} (${row.start}-${row.end} at "${row.name}") falls inside the ${other.type} of ${other.date} (${other.start}-${other.end} at "${other.name}"), which is at a different address`;
-      }
-      state.push(...rows);
+      for (const date of eachDay(s.from, s.until)) state.push({ date, type, name: s.addressTag, entry: `step ${i + 1}` });
       return null;
     }
     const matches = state.filter((d) => d.type === type && d.name === s.name && d.date === s.date);

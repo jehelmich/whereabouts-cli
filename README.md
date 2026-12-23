@@ -301,16 +301,13 @@ Things to know when planning:
 
 - **There is no edit.** To change an entry, delete it and add its replacement.
 - **Unknown fields are rejected**, so a misspelt `until` cannot silently become a single day.
-- **The check plays the plan through in order** on a copy of the account, so each step
-  sees what earlier steps did. Put a `delete` before the `add` that replaces it.
-- **Doubles are refused:** a second overnight or time slot on a day, or the same training
-  or competition entry again. Running the same plan twice is therefore refused, not
-  doubled.
-- **Times are sanity-checked:** `start` and `end` differ; a time slot is exactly 60
-  minutes within 05:00 to 23:00; a competition ends after it starts.
-- **One place at a time:** a time slot inside an overnight or a competition must be at the
-  same address. Times are local to each entry's address; entries known to be in different
-  time zones are not compared.
+- **The check plays the plan through in order** on a copy of the account, so a delete is
+  matched against what will be there when it runs.
+- **Only outright failures are refused**: an address that does not exist or cannot be
+  found, a missing or misspelt field, a date that is not a date, a delete that does not
+  match exactly one entry, a quarter the service will not open. Compliance is not
+  judged: doubles, gaps and odd times are stored by the service and come back as
+  `issues`, and a plan may pass through such a state on the way to a good one.
 - **The tool does not merge, split or de-duplicate.** Each `add` creates exactly the entry
   asked for; overlaps show up as `issues` in the next snapshot. Choosing ranges is up to
   the caller. One entry per stay is easiest to maintain; `scope: "this"` leaves a hole
