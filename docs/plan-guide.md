@@ -60,10 +60,14 @@ Steps run in the order written, and the check in step 3 follows the same order.
 - **The tool does not judge the result.** Two overnights on one day, a missing time
   slot, a slot of the wrong length, an end time before the start: the tool sends what
   you wrote. The service either stores it and lists an issue, which
-  `whereabouts snapshot --issues` shows, or refuses it, and you get its message. An
-  overlap is stored and listed as an issue, not refused, so a plan may add the new
-  entry before or after removing the old one. Only what cannot be sent at all is
-  stopped beforehand.
+  `whereabouts snapshot --issues` shows, or refuses it, and you get its message. Only
+  what cannot be sent at all is stopped beforehand.
+- **Overlaps and doubles are stored, not refused** (tried on 23 December 2026). A second
+  overnight on the same nights was saved and the nights were listed as `OVLP`; the very
+  same overnight added again was saved too and listed as `DUPL`. So a plan may add the
+  new entry before or after removing the old one. A second time slot on the same days
+  was saved and **not listed as an issue at all**, so check time slots yourself in the
+  snapshot: the issue list will not catch two of them, or none.
 - **The whole plan is checked before the first step is saved.** A wrong tag, an address
   that cannot be found or an id that is not there stops it with nothing changed.
 - **If a step still fails while running, the plan stops.** Nothing is undone: the steps

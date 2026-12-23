@@ -234,7 +234,9 @@ whereabouts snapshot --date 2027-01-15
 - `start` and `end` are local times at the address.
 - `issues` are days the service flags: `MISS` missing, `OVLP` overlap, `INCP` incomplete,
   `DUPL` duplicate. `date` is `null` for a flag on the quarter as a whole. A complete day
-  has an overnight, a timeslot and a training entry.
+  has an overnight, a timeslot and a training entry. The service was seen to flag
+  overnight and training only: a missing or doubled time slot did not appear here, so
+  read `entries` for those.
 - `--days` adds one row per entry per day, each with the `entry` id it belongs to.
 
 ### What `apply` answers
