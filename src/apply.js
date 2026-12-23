@@ -1,7 +1,8 @@
 // Carries out a plan: check its shape, check it against the account, then (only if asked) run it.
 // Takes a client and returns a result document; it does no input or output of its own.
 
-import { toDays, checkPlan, quartersNeeded, preflight, describeStep } from './model.js';
+import { toPlanDays, checkPlan, quartersNeeded, quarterKey, preflight, describeStep } from './model.js';
+import { BackendError } from './client.js';
 
 /**
  * @param {import('./client.js').Client} client
@@ -23,8 +24,16 @@ export async function runPlan(client, plan, execute) {
 
   const tags = new Set((await client.addresses()).keys());
   const days = [];
-  for (const date of quartersNeeded(steps)) days.push(...toDays(await client.quarter(date)));
-  const blocked = preflight(steps, tags, days);
+  const closed = new Map(); // quarters the service will not open, e.g. one too far ahead
+  for (const date of quartersNeeded(steps)) {
+    try {
+      days.push(...toPlanDays(await client.quarter(date)));
+    } catch (e) {
+      if (!(e instanceof BackendError)) throw e;
+      closed.set(quarterKey(date), e.message);
+    }
+  }
+  const blocked = preflight(steps, tags, days, closed);
   const report = steps.map((s, i) => ({ step: i + 1, description: describeStep(s), status: blocked[i] ? 'blocked' : 'ready', ...(blocked[i] ? { error: blocked[i] } : {}) }));
   // New addresses are looked up now, exactly as they will be when saved, so that a plan which
   // passes this check cannot stop at an address step later. Nothing is saved by the lookup.

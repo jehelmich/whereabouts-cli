@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toDays, toEntries, toIssues, checkPlan, quartersNeeded, preflight, describeStep, quarterKey, PLAN_SCHEMA } from '../src/model.js';
+import { toDays, toPlanDays, toEntries, toIssues, checkPlan, quartersNeeded, preflight, describeStep, quarterKey, PLAN_SCHEMA } from '../src/model.js';
 
 const occ = (type, name, y, m, d, start, end) => ({ v: { EventUID: `${type}-${name}`, EventType: type, Description: name, FilterStartInt: `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`, StartGeoDate: Date.UTC(y, m - 1, d, start ? 22 : 0), DisplayStartHour: start ?? '00:00', DisplayEndHour: end ?? '00:00', StartTimezoneName: 'Europe/Berlin' } });
 const quarter = {
@@ -34,7 +34,7 @@ test('quarters', () => {
 test('preflight checks a plan against the account without writing', () => {
   const { steps } = checkPlan([
     { action: 'add', type: 'training', address: 'Nowhere', from: '2027-02-01' },
-    { action: 'add', type: 'training', address: 'Club', from: '2027-02-01' },
+    { action: 'add', type: 'training', address: 'Club', from: '2027-02-04' },
     { action: 'delete', type: 'overnight', name: 'Home', date: '2027-02-01', scope: 'all' },
     { action: 'delete', type: 'overnight', name: 'Home', date: '2027-02-02', scope: 'this' },
   ]);
@@ -100,4 +100,81 @@ test('travel and competition steps may not span days', () => {
     const { problems } = checkPlan([{ action: 'add', type, address: 'A', to: 'B', transport: 'train', from: '2027-01-01', until: '2027-01-03', start: '08:00', end: '18:00' }]);
     assert.match(problems.join(), /covers a single day; remove until and add one step per day/);
   }
+});
+
+test('times that cannot be meant are rejected before anything is sent', () => {
+  const add = (extra) => checkPlan([{ action: 'add', address: 'A', from: '2027-01-01', ...extra }]).problems.join();
+  assert.match(add({ type: 'overnight', start: '23:00', end: '23:00' }), /start and end are the same time/);
+  assert.equal(add({ type: 'overnight', start: '23:00', end: '05:00' }), ''); // a night ends on the next day
+  assert.equal(add({ type: 'timeslot', start: '05:00', end: '06:00' }), '');
+  assert.equal(add({ type: 'timeslot', start: '22:00', end: '23:00' }), '');
+  for (const [start, end] of [['07:00', '09:00'], ['07:00', '07:30'], ['09:00', '08:00'], ['04:30', '05:30'], ['22:30', '23:30'], ['23:30', '00:30']]) {
+    assert.match(add({ type: 'timeslot', start, end }), /exactly 60 minutes after start, between 05:00 and 23:00/, `${start}-${end}`);
+  }
+  assert.match(add({ type: 'competition', start: '18:00', end: '08:00' }), /end is before start/);
+  assert.equal(add({ type: 'travel', to: 'B', transport: 'plane', start: '22:00', end: '01:30' }), ''); // a journey may end after midnight
+  assert.match(add({ type: 'travel', to: 'A', transport: 'plane', start: '09:00', end: '10:00' }), /starts and ends at the same address/);
+  assert.match(add({ type: 'training', until: '2026-12-31' }), /until is before from/);
+});
+
+test('the plan is played through in order: clashes, repeats and double deletes are caught', () => {
+  const tags = new Set(['Home', 'Club', 'Flat']);
+  const run = (plan) => { const { steps, problems } = checkPlan(plan); assert.deepEqual(problems, []); return preflight(steps, tags, toPlanDays(quarter)); };
+  const night = (address, from, until) => ({ action: 'add', type: 'overnight', address, from, until, start: '23:00', end: '05:00' });
+
+  // The account has overnights at Home on 31 Jan, 1 Feb and 3 Feb (one entry) and training at Club on 1 Feb.
+  assert.match(run([night('Flat', '2027-02-01', '2027-02-02')])[0], /2027-02-01 already has an overnight entry \("Home"\); delete it in an earlier step/);
+  assert.match(run([{ action: 'add', type: 'training', address: 'Club', from: '2027-02-01' }])[0], /already has this training entry/);
+  assert.equal(run([{ action: 'add', type: 'training', address: 'Home', from: '2027-02-01' }])[0], null); // a second training place is allowed
+
+  // Delete first, then add: the add sees the day as free.
+  assert.deepEqual(run([{ action: 'delete', type: 'overnight', name: 'Home', date: '2027-02-01', scope: 'following' }, night('Flat', '2027-02-01', '2027-02-03')]), [null, null]);
+  // "following" keeps the earlier day, so that one still clashes.
+  assert.match(run([{ action: 'delete', type: 'overnight', name: 'Home', date: '2027-02-01', scope: 'following' }, night('Flat', '2027-01-31', '2027-02-01')])[1], /2027-01-31 already has/);
+  // "this" leaves the rest of the entry in place.
+  assert.match(run([{ action: 'delete', type: 'overnight', name: 'Home', date: '2027-02-01', scope: 'this' }, night('Flat', '2027-02-01', '2027-02-03')])[1], /2027-02-03 already has/);
+
+  // The same step twice (a plan run again, or pasted twice) is caught on its second appearance.
+  assert.deepEqual(run([night('Flat', '2027-02-10'), night('Flat', '2027-02-10')]).map(Boolean), [false, true]);
+  // An entry cannot be deleted twice, and one the plan added can be deleted again.
+  assert.match(run([{ action: 'delete', type: 'training', name: 'Club', date: '2027-02-01', scope: 'all' }, { action: 'delete', type: 'training', name: 'Club', date: '2027-02-01', scope: 'all' }])[1], /0 entries match/);
+  assert.deepEqual(run([night('Flat', '2027-02-10', '2027-02-12'), { action: 'delete', type: 'overnight', name: 'Flat', date: '2027-02-11', scope: 'all' }, night('Home', '2027-02-10', '2027-02-12')]), [null, null, null]);
+});
+
+test('a quarter that cannot be read blocks the steps in it, and only those', () => {
+  const { steps } = checkPlan([{ action: 'add', type: 'training', address: 'Club', from: '2027-10-05' }, { action: 'add', type: 'training', address: 'Club', from: '2027-02-05' }]);
+  assert.deepEqual(quartersNeeded(steps), ['2027-10-05', '2027-02-05']);
+  const result = preflight(steps, new Set(['Club']), toPlanDays(quarter), new Map([['2027-Q4', 'Could not open the quarter containing 2027-10-05']]));
+  assert.match(result[0], /the quarter of 2027-10-05 cannot be read: Could not open/);
+  assert.equal(result[1], null);
+});
+
+test('a time slot may fall inside an overnight or a competition only at the same address', () => {
+  const tags = new Set(['Home', 'Club', 'Flat']);
+  const run = (plan, days = []) => { const { steps, problems } = checkPlan(plan); assert.deepEqual(problems, []); return preflight(steps, tags, days); };
+  const add = (type, address, from, start, end) => ({ action: 'add', type, address, from, start, end });
+
+  // An early slot at the end of a long night: fine at the same address, a contradiction at another.
+  assert.deepEqual(run([add('overnight', 'Home', '2027-02-10', '22:00', '06:00'), add('timeslot', 'Home', '2027-02-11', '05:00', '06:00')]), [null, null]);
+  assert.match(run([add('overnight', 'Home', '2027-02-10', '22:00', '06:00'), add('timeslot', 'Flat', '2027-02-11', '05:00', '06:00')])[1],
+    /the timeslot on 2027-02-11 \(05:00-06:00 at "Flat"\) falls inside the overnight of 2027-02-10 \(22:00-06:00 at "Home"\), which is at a different address/);
+  // The same in the other order, and in the evening of the night's own date.
+  assert.match(run([add('timeslot', 'Flat', '2027-02-10', '22:00', '23:00'), add('overnight', 'Home', '2027-02-10', '22:00', '06:00')])[1], /falls inside the timeslot/);
+  // A slot that ends when the night begins, or starts when it ends, does not overlap.
+  assert.deepEqual(run([add('overnight', 'Home', '2027-02-10', '23:00', '05:00'), add('timeslot', 'Flat', '2027-02-10', '22:00', '23:00'), add('timeslot', 'Flat', '2027-02-11', '05:00', '06:00')]), [null, null, null]);
+
+  // During a competition: same rule.
+  assert.match(run([add('competition', 'Club', '2027-02-12', '08:00', '18:00'), add('timeslot', 'Home', '2027-02-12', '09:00', '10:00')])[1], /falls inside the competition/);
+  assert.deepEqual(run([add('competition', 'Club', '2027-02-12', '08:00', '18:00'), add('timeslot', 'Club', '2027-02-12', '09:00', '10:00'), add('timeslot', 'Home', '2027-02-13', '09:00', '10:00')]), [null, null, null]);
+  // Training is all-day and does not say where the athlete is at a given hour.
+  assert.deepEqual(run([{ action: 'add', type: 'training', address: 'Club', from: '2027-02-12' }, add('timeslot', 'Home', '2027-02-12', '07:00', '08:00')]), [null, null]);
+
+  // Against what is already in the account. Times are local to each address: when both zones
+  // are known and differ, the same clock time is not the same moment and nothing is claimed.
+  const night = (timezone) => ({ date: '2027-02-10', type: 'overnight', name: 'Home', start: '22:00', end: '06:00', timezone, entry: 'e1' });
+  const flatElsewhere = { date: '2027-01-05', type: 'timeslot', name: 'Flat', start: '07:00', end: '08:00', timezone: 'Europe/London', entry: 'e2' };
+  const slot = [add('timeslot', 'Flat', '2027-02-11', '05:00', '06:00')];
+  assert.match(run(slot, [night('Europe/Madrid')])[0], /falls inside the overnight/); // the slot's zone is unknown: compared as written
+  assert.match(run(slot, [night('Europe/London'), flatElsewhere])[0], /falls inside the overnight/); // same zone
+  assert.equal(run(slot, [night('Europe/Madrid'), flatElsewhere])[0], null); // known to differ: not compared
 });

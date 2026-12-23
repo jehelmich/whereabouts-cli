@@ -47,9 +47,16 @@ Steps run in the order written, and the check in step 3 follows the same order.
   above every `add` that uses its tag. From the next step on, the new tag can be used.
 - **Renames count from the next step.** After `edit_address` with `newTag`, later steps
   must use the new tag; the old one is gone.
-- **Deletes look at the account as it is before the plan starts.** A plan cannot delete
-  an entry that the same plan adds. To replace an entry, put the `delete` first and the
-  `add` after it.
+- **Delete before you add.** The check plays the plan through in order on a copy of your
+  account, so each step sees what the steps before it did. To replace an entry, put the
+  `delete` first and the `add` after it; the other way round, the `add` is refused
+  because the day is still taken.
+- **No doubles.** A day can hold one overnight and one time slot. Adding a second one,
+  or the same training or competition entry again, is refused. This also stops a plan
+  that is run twice by mistake.
+- **One place at a time.** A time slot may fall inside an overnight or a competition only
+  if that entry is at the same address. A slot at one address during a night or a
+  competition at another is refused.
 - **The whole plan is checked before the first step is saved.** A wrong tag, an address
   that cannot be found or a delete that matches nothing stops it with nothing changed.
 - **If a step still fails while running, the plan stops.** Earlier steps stay saved. Take
@@ -89,6 +96,13 @@ whereabouts apply '{"action":"add","type":"training","address":"Home","from":"20
 - Dates are `YYYY-MM-DD`. Times are `HH:MM`, 24-hour, in the local time of the address.
 - A misspelt or unknown field is rejected; nothing is guessed.
 - Nothing has a default time. Where `start` and `end` are needed, you give them.
+- `start` and `end` cannot be the same. A time slot is exactly 60 minutes, between 05:00
+  and 23:00, one per day. A competition ends after it starts. An overnight or a journey
+  may end on the next day.
+- Times are local to the address of the entry. A slot from 07:00 to 08:00 at an address
+  in London is 07:00 London time, wherever you are when you write the plan. When two
+  entries are known to be in different time zones, the tool does not compare their
+  clock times.
 - An entry cannot cross from one calendar quarter into the next (quarters start on
   1 January, 1 April, 1 July, 1 October). Write one step for each quarter.
 
@@ -259,6 +273,12 @@ Entries made with that address stay as they are.
 |---|---|
 | `no address tagged "X"` | Check the spelling against the snapshot, or add the address in an earlier step |
 | `an address tagged "X" already exists` | Choose another tag, or drop the step |
+| `… already has an overnight entry` (or time slot, training, competition) | The day is taken. Delete that entry in an earlier step, or leave the day out. If you ran the plan before, it is already done |
+| `the quarter of … cannot be read` | The service has not opened that quarter yet, or the date is too far back |
+| `… falls inside the overnight of …` (or competition) | The time slot is at a different address from where you are at that hour. Move the slot, or use the same address |
+| `a timeslot is the 60-minute testing slot` | Make `end` exactly one hour after `start`, within 05:00 to 23:00 |
+| `start and end are the same time` / `end is before start` | Correct the times |
+| `starts and ends at the same address` | A journey needs two different addresses |
 | `0 entries match …` | Check `type`, `name` and `date` against the snapshot. For an overnight, use the evening it starts |
 | `2 entries match …` | Two entries share that type, name and day; delete one on the website |
 | `covers a single day` | Travel and competition: remove `until`, one step per day |
