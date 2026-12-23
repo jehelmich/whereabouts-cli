@@ -239,7 +239,9 @@ A `competition` covers a single day, so a regatta of several days is one step pe
 (Sent as a range, the service stretches every day's entry over the whole range.) It has
 no title of its own: it is shown under the tag of its address.
 
-A `travel` entry is a single day from `address` to `to`, with a `transport` of `plane`,
+A `travel` entry is a single day from `address` to `to`, ending later that day than it
+starts (the service refuses one that runs past midnight; a journey over several days
+cannot be entered with this tool), with a `transport` of `plane`,
 `train`, `boat` or `other`, and an optional `booking` reference:
 
 ```json

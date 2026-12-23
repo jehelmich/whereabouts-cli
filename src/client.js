@@ -417,7 +417,9 @@ export class Client {
     const untilMs = dayMs(spec.until ?? spec.from);
     if (untilMs < fromMs) throw new Error('until is before from');
     // Travel and competition are single events with a free start and end time. Sent as a range, the
-    // service repeats the event daily AND stretches every repeat over the whole range.
+    // service repeats the event daily AND stretches every repeat over the whole range (seen for both
+    // types). The service also has a "Multi-Day" mode (SelectionMode SE) for one event over several
+    // days; it wants the chosen days in a form this client has not observed, so it is not used.
     const single = travel || spec.type === 'Competition';
     if (single && untilMs !== fromMs) throw new Error(`A ${travel ? 'travel' : 'competition'} entry covers a single day; add one per day`);
     if (travel && !(spec.toAddressTag && TRANSPORT.includes(spec.transport))) throw new Error(`A travel entry needs a destination address and a transport: ${TRANSPORT.join(', ')}`);

@@ -144,3 +144,10 @@ test('compliance is left to the service: only what would fail outright is refuse
   assert.deepEqual(preflight(steps, tags, toPlanDays(quarter)), [null, null, null, null]);
 });
 
+test('a travel entry past midnight is refused, as the service refuses it', () => {
+  const travel = (start, end) => checkPlan([{ action: 'add', type: 'travel', address: 'A', to: 'B', transport: 'plane', from: '2027-01-09', start, end }]).problems.join();
+  assert.equal(travel('15:30', '22:00'), '');
+  assert.match(travel('22:00', '01:30'), /must end later on the same day.*Event duration is not long enough/);
+  assert.match(travel('09:00', '09:00'), /must end later on the same day/);
+});
+

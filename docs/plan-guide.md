@@ -123,7 +123,7 @@ What each type needs:
 | `timeslot` | `start` and `end` | yes | The 60-minute testing slot; the length is yours to get right |
 | `training` | none; it is all-day | yes | |
 | `competition` | `start` and `end` | no, one step per day | Shown under the tag of its address; it has no title of its own |
-| `travel` | `start` and `end` | no | Needs `to` and `transport` |
+| `travel` | `start` and `end`, same day | no | Needs `to` and `transport` |
 
 **Overnight.** The night of 10 January, from 23:00 until 05:00 on the 11th, is `from`
 10 January:
@@ -154,7 +154,9 @@ What each type needs:
 ]
 ```
 
-**Travel.** One day, from `address` to `to`. `transport` is `plane`, `train`, `boat` or
+**Travel.** One day, from `address` to `to`. It must end later on the same day than it
+starts: the service refuses a journey that runs past midnight, and a journey over
+several days cannot be entered with this tool. Enter those on the website. `transport` is `plane`, `train`, `boat` or
 `other`. `booking` is optional: a booking reference or flight number.
 
 ```json

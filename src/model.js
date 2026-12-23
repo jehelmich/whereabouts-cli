@@ -105,7 +105,7 @@ export const PLAN_SCHEMA = {
           from: { type: 'string', format: 'date', description: 'YYYY-MM-DD. For overnight: the evening the night starts' },
           until: { type: 'string', format: 'date', description: 'Last day, inclusive. Defaults to `from`' },
           start: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'Local time at the address' },
-          end: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'Local time at the address; may be on the next day' },
+          end: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'Local time at the address. For overnight it may be on the next morning; for travel it must be later on the same day' },
           phone: { type: 'string', description: 'Optional phone number for this entry' },
         },
       },
@@ -202,6 +202,8 @@ export function checkPlan(plan) {
       const transport = TRANSPORT.find((t) => t.toLowerCase() === String(raw.transport ?? '').toLowerCase());
       if ((type === 'Transit' || type === 'Competition') && raw.until && raw.until !== raw.from) bad(`a ${raw.type} entry covers a single day; remove until and add one step per day`);
       if (type === 'Transit') {
+        // Observed 2026-12-23: sent this way, the service answers "Event duration is not long enough. Minimum duration is 30 minutes."
+        if (TIME.test(raw.start ?? '') && TIME.test(raw.end ?? '') && raw.end <= raw.start) bad('a travel entry must end later on the same day than it starts; the service refuses one that runs past midnight ("Event duration is not long enough")');
         if (!raw.to) bad('to (the tag of the destination address) is required for travel');
         if (!transport) bad(`transport must be one of ${TRANSPORT.map((t) => t.toLowerCase()).join(', ')}`);
       } else if (raw.to || raw.transport || raw.booking) bad('to, transport and booking apply to travel only');
